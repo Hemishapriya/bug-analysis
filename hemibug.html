@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bug File Detector & Fix Assistant</title>
+  <meta name="description" content="Analyze files for risks, detect suspicious code, and get AI-powered fix suggestions." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg:#0b1020; --panel:#121833; --panel-2:#0f1530; --text:#f2f5ff; --muted:#9aa4c7; --primary:#6aa5ff; --primary-2:#3a7bff; --success:#29cc7a; --warn:#ffb020; --danger:#ff5f5f; --border:#263055; --chip:#1a2247; }
+
+    * { box-sizing: border-box }
+    html, body { height:100% }
+    body {
+      margin:0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background:
+        radial-gradient(1200px 800px at 80% -10%, #1b2a68 0%, transparent 60%),
+        linear-gradient(180deg, #0b1020 0%, #0c1026 100%);
+      color: var(--text)
+    }
+
+    /* Stacking so content sits above the animated background */
+    .app-header, .layout, .app-footer { position: relative; z-index: 2; }
+
+    .app-header, .app-footer { display:flex; justify-content:space-between; align-items:center; padding:16px 20px; background:linear-gradient(180deg,#121833,#0f1530); border-bottom:1px solid var(--border) }
+    .app-footer { border-top:1px solid var(--border); border-bottom:none; justify-content:center; color:var(--muted) }
+    .branding { display:flex; gap:12px; align-items:center }
+    .logo { font-size:28px }
+    .subtitle { margin:4px 0 0 0; color:var(--muted) }
+    .actions { display:flex; gap:8px }
+
+    .layout { display:grid; grid-template-columns:2fr 1fr; gap:16px; padding:16px }
+    .panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px }
+    .input-row { display:grid; grid-template-columns:2fr 1fr; gap:16px }
+
+    .dropzone { border:2px dashed var(--border); border-radius:12px; padding:24px; background:var(--panel-2); text-align:center }
+    .dropzone.dragover { border-color:var(--primary); background:#12204e }
+    .dropzone input[type=file] { position:absolute; opacity:0; pointer-events:none; width:0; height:0 }
+
+    .meta { display:flex; flex-direction:column; gap:8px }
+    .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; align-items:center }
+
+    .files-list { margin-block-start:16px; padding:12px; border-radius:8px; background:var(--panel-2); min-height:44px; border:1px dashed var(--border) }
+    .files-list.empty { color:var(--muted) }
+
+    .results { margin-block-start:16px }
+    .table-wrapper { margin-block-start:8px; overflow:auto; border:1px solid var(--border); border-radius:8px }
+    .results-table { width:100%; border-collapse:collapse; min-width:720px }
+    .results-table th, .results-table td { border-bottom:1px solid var(--border); padding:10px 12px; text-align:left; vertical-align:top }
+    .results-table thead th { position:sticky; top:0; background:#162050; z-index:1 }
+
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600 }
+    .badge.low { background:rgba(41,204,122,.18); color:var(--success); border:1px solid rgba(41,204,122,.5) }
+    .badge.medium { background:rgba(255,176,32,.16); color:var(--warn); border:1px solid rgba(255,176,32,.5) }
+    .badge.high { background:rgba(255,95,95,.18); color:var(--danger); border:1px solid rgba(255,95,95,.5) }
+
+    .issue { display:inline-flex; align-items:center; gap:6px; background:var(--chip); border:1px solid var(--border); padding:4px 8px; margin:2px 4px 2px 0; border-radius:6px; font-size:12px; color:var(--text) }
+    .issue .sev { font-weight:700; opacity:.9 }
+
+    .primary, .secondary, .linklike, .chip { border:1px solid var(--border); background:var(--panel-2); color:var(--text); padding:10px 12px; border-radius:8px; cursor:pointer; font-weight:600 }
+    .primary { background:linear-gradient(180deg,var(--primary),var(--primary-2)); border:1px solid #2d57a4 }
+    .secondary { background:#172045 }
+    .linklike { background:transparent; border:none; color:var(--primary); text-decoration:underline; padding:0 2px }
+    .chip { background:var(--chip); border:1px solid var(--border); border-radius:999px; padding:8px 12px; font-size:12px }
+
+    .muted { color:var(--muted) }
+    .tiny { font-size:12px }
+
+    .assistant { display:flex; flex-direction:column; gap:10px }
+    .assistant-body { display:flex; flex-direction:column; gap:8px }
+    .quick-prompts { display:flex; flex-wrap:wrap; gap:6px }
+    .chat-log { background:var(--panel-2); border:1px solid var(--border); border-radius:8px; min-height:220px; padding:10px; overflow-y:auto }
+    .chat-form { display:grid; grid-template-columns:1fr auto; gap:8px }
+    .chat-form input[type=text] { background:#0e1430; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px 12px }
+    .msg { display:grid; gap:4px; margin:8px 0 }
+    .msg .role { font-size:12px; color:var(--muted) }
+    .msg .bubble { background:#0e1430; border:1px solid var(--border); border-radius:8px; padding:8px 10px; white-space:pre-wrap }
+
+    .hidden { display:none }
+    @media (max-width:1024px) { .layout { grid-template-columns:1fr } .input-row { grid-template-columns:1fr } }
+
+    /* Animated AI background */
+    .ai-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      overflow: hidden;
+      pointer-events: none;
+      background:
+        radial-gradient(800px 400px at 10% 10%, rgba(58,123,255,0.06), transparent 60%),
+        radial-gradient(900px 500px at 90% 20%, rgba(106,165,255,0.06), transparent 60%),
+        radial-gradient(1000px 600px at 50% 110%, rgba(58,123,255,0.06), transparent 60%);
+      animation: hueShift 14s linear infinite alternate;
+    }
+    .star {
+      position:absolute; width:2px; height:2px; background:#9fb6ff; border-radius:50%;
+      opacity:0.6; animation: twinkle 4s infinite ease-in-out;
+    }
+    @keyframes twinkle { 0%,100%{opacity:.2; transform:scale(1)} 50%{opacity:.9; transform:scale(1.8)} }
+    @keyframes hueShift {
+      0%   { filter: hue-rotate(0deg) saturate(1); }
+      50%  { filter: hue-rotate(90deg) saturate(1.1); }
+      100% { filter: hue-rotate(180deg) saturate(1.15); }
+    }
+    .blob {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(42px);
+      opacity: 0.22;
+      mix-blend-mode: screen;
+      background: radial-gradient(circle at 30% 30%, rgba(106,165,255,0.45), rgba(58,123,255,0.15));
+      animation: drift 18s ease-in-out infinite;
+    }
+    @keyframes drift {
+      0%   { transform: translate(0,0) scale(1); }
+      25%  { transform: translate(40px,-30px) scale(1.08); }
+      50%  { transform: translate(0,-60px) scale(0.96); }
+      75%  { transform: translate(-40px,20px) scale(1.06); }
+      100% { transform: translate(0,0) scale(1); }
+    }
+
+    /* Cute robot assistants dock (clickable) */
+    .ai-assistants {
+      position: static;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: flex-start;
+      margin-top: 10px;
+      pointer-events: auto;
+    }
+    .robot {
+      pointer-events: auto;
+      width: 68px;
+      height: 68px;
+      border-radius: 12px;
+      background: rgba(18,24,51,0.8);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+      transition: transform .25s ease, box-shadow .25s ease, background .25s ease;
+      animation: floatY 6s ease-in-out infinite;
+    }
+    .robot:hover { transform: translateY(-4px) scale(1.03); background: rgba(18,24,51,0.95); }
+    .robot svg { width: 52px; height: 52px; }
+    .robot .eye { transform-origin: center; animation: blink 6s infinite; }
+    .robot .eye.right { animation-delay: 1.2s; }
+    .robot .arm { transform-origin: 8px 32px; }
+    .robot.wave .arm { animation: wave 1.2s ease-in-out 1; }
+    .robot.alert { box-shadow: 0 0 0 0 rgba(255,95,95,0.5); animation: danger 1.4s ease-out 2, floatY 6s ease-in-out infinite; }
+
+    @keyframes floatY {
+      0%,100% { transform: translateY(0) }
+      50% { transform: translateY(-6px) }
+    }
+    @keyframes blink {
+      0%, 94%, 100% { transform: scaleY(1) }
+      95%, 99% { transform: scaleY(0.15) }
+    }
+    @keyframes wave {
+      0% { transform: rotate(0) }
+      30% { transform: rotate(-22deg) }
+      60% { transform: rotate(12deg) }
+      100% { transform: rotate(0) }
+    }
+    @keyframes danger {
+      0% { box-shadow: 0 0 0 0 rgba(255,95,95,0.6) }
+      70% { box-shadow: 0 0 0 12px rgba(255,95,95,0) }
+      100% { box-shadow: 0 0 0 0 rgba(255,95,95,0) }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="branding">
+      <div class="logo">🛡️</div>
+      <div>
+        <h1>Bug File Detector & Fix Assistant</h1>
+        <p class="subtitle">Scan files for size, format, and suspicious patterns. Get instant fix ideas.</p>
+      </div>
+    </div>
+    <nav class="actions">
+      <button id="exportReportBtn" class="secondary" disabled>Export Report</button>
+    </nav>
+  </header>
+
+  <!-- Animated AI background layer -->
+  <div class="ai-bg" id="aiBackground" aria-hidden="true"></div>
+
+  <main class="layout">
+    <section class="panel analyzer">
+      <h2>Analyzer</h2>
+      <div class="input-row">
+        <div class="dropzone" id="dropzone">
+          <input id="fileInput" type="file" multiple />
+          <p><strong>Drag & drop</strong> files here or <button id="browseFilesBtn" class="linklike" type="button">browse</button></p>
+          <p class="hint">Text/code files are deeply inspected. Large/binary files get metadata checks.</p>
+        </div>
+        <div class="meta">
+          <label for="sourceLocation">Source / Location (optional)</label>
+          <input id="sourceLocation" type="text" placeholder="e.g., Downloads folder, email attachment, unknown" />
+          <div class="grid-2">
+            <label for="sizeThresholdMb">High-risk size threshold (MB)</label>
+            <input id="sizeThresholdMb" type="number" min="1" value="100" />
+            <div class="tiny muted">Files above this size are flagged higher risk.</div>
+            <label for="scanBytesMb">Scan first (MB) of each file</label>
+            <input id="scanBytesMb" type="number" min="1" value="2" />
+            <div class="tiny muted">Sets how much content the Analyze preview shows.</div>
+          </div>
+          <button id="scanBtn" class="primary" disabled>Scan Files</button>
+          <button id="analyzeBtn" class="secondary" disabled>Analyze Files</button>
+        </div>
+      </div>
+
+      <div id="filesList" class="files-list empty">
+        <p>No files selected yet.</p>
+      </div>
+
+      <div class="results">
+        <h3>Results</h3>
+        <div id="resultsTableWrapper" class="table-wrapper hidden">
+          <table class="results-table" id="resultsTable" aria-live="polite">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Size</th>
+                <th>Type</th>
+                <th>Source</th>
+                <th>SHA-256</th>
+                <th>Issues</th>
+                <th>Risk</th>
+                <th>Bug?</th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody"></tbody>
+          </table>
+        </div>
+        <div id="resultsEmpty" class="muted">Run a scan to see results.</div>
+      </div>
+
+      <div class="results">
+        <h3>Analysis</h3>
+        <div id="analysisTableWrapper" class="table-wrapper hidden">
+          <table class="results-table" id="analysisTable" aria-live="polite">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Type</th>
+                <th>Lines</th>
+                <th>Words</th>
+                <th>Top Words</th>
+                <th>Preview</th>
+              </tr>
+            </thead>
+            <tbody id="analysisBody"></tbody>
+          </table>
+        </div>
+        <div id="analysisEmpty" class="muted">Run Analyze to see file details.</div>
+      </div>
+    </section>
+
+    <aside class="panel assistant">
+      <h2>AI Fix Assistant</h2>
+      <div class="assistant-body">
+        <div class="quick-prompts">
+          <button class="chip" data-prompt="My phone is hanging">My phone is hanging</button>
+          <button class="chip" data-prompt="My app keeps crashing">App keeps crashing</button>
+          <button class="chip" data-prompt="My internet is slow">Slow internet</button>
+          <button class="chip" data-prompt="My laptop is overheating">Overheating</button>
+        </div>
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+      </div>
+      <form id="chatForm" class="chat-form" autocomplete="off">
+        <input id="chatInput" type="text" placeholder="Describe your issue..." required />
+        <button id="chatSendBtn" class="primary" type="submit">Send</button>
+      </form>
+      <div id="aiAssistants" class="ai-assistants" aria-label="Cute robot assistants"></div>
+      <div class="tiny muted">No external API key required. Suggestions are generated locally using heuristics.</div>
+    </aside>
+  </main>
+
+  <!-- Cute robot assistants dock -->
+
+  <footer class="app-footer">
+    <div>Built with ❤️ for safe debugging and smart fixes.</div>
+  </footer>
+
+  <script>
+    // ---------- Utilities ----------
+    function formatBytes(bytes) {
+      if (bytes === 0) return "0 B";
+      const k = 1024;
+      const sizes = ["B", "KB", "MB", "GB", "TB"];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
+    }
+    function getFileExtension(name) {
+      const idx = name.lastIndexOf(".");
+      if (idx === -1) return "";
+      return name.slice(idx + 1).toLowerCase();
+    }
+
+    const knownExtensions = {
+      txt:"text", md:"text", html:"html", htm:"html",
+      js:"javascript", jsx:"javascript", ts:"typescript", tsx:"typescript",
+      json:"json", css:"css", py:"python", sh:"shell", ps1:"powershell",
+      bat:"batch", cmd:"batch", rb:"ruby", php:"php", java:"java",
+      c:"c", h:"c-header", cpp:"cpp", cs:"csharp", go:"go", rs:"rust",
+      yml:"yaml", yaml:"yaml", xml:"xml", ini:"ini", conf:"ini", log:"log",
+      exe:"executable", msi:"installer", dll:"library", sys:"system",
+      apk:"android-apk", dmg:"mac-disk", pkg:"mac-installer", app:"mac-app",
+      zip:"archive", rar:"archive", "7z":"archive", tar:"archive", gz:"archive", tgz:"archive", bz2:"archive",
+      pdf:"pdf", doc:"word", docx:"word", xls:"excel", xlsx:"excel", ppt:"powerpoint", pptx:"powerpoint",
+    };
+    function isExecutableType(extType) {
+      return ["executable","installer","library","system","android-apk","mac-disk","mac-installer","mac-app"].includes(extType);
+    }
+    function isLikelyText(mime, extType, sampleBytes) {
+      if (mime && mime.startsWith("text/")) return true;
+      if (["html","javascript","typescript","json","css","python","shell","powershell","batch","ruby","php","java","c","cpp","csharp","go","rust","yaml","xml","ini","log"].includes(extType)) return true;
+      let zeroCount = 0;
+      for (let i = 0; i < sampleBytes.length; i++) if (sampleBytes[i] === 0) zeroCount++;
+      return (zeroCount / Math.max(1, sampleBytes.length)) < 0.02;
+    }
+
+    // Suspicious pattern rules
+    const suspiciousPatterns = [
+      { label: "Inline <script>", regex: /<script[^>]*>/i, weight: 15 },
+      { label: "Event handler JS", regex: /on(?:click|load|error|mouseover|submit)\s*=/i, weight: 10 },
+      { label: "eval()", regex: /\beval\s*\(/i, weight: 18 },
+      { label: "new Function()", regex: /new\s+Function\s*\(/i, weight: 15 },
+      { label: "document.write()", regex: /document\s*\.\s*write\s*\(/i, weight: 10 },
+      { label: "window.location assignment", regex: /window\s*\.\s*location\s*=\s*['"]/i, weight: 8 },
+      { label: "Base64 decode suspicious", regex: /atob\s*\(|Buffer\s*\.\s*from\s*\(\s*['"][A-Za-z0-9+/=]{20,}['"]/i, weight: 12 },
+      { label: "XHR/fetch external", regex: /fetch\s*\(\s*['"][^'"]+:\/\//i, weight: 8 },
+      { label: "Crypto miner keyword", regex: /coinhive|xmrig/i, weight: 22 },
+      { label: "Remove recursively", regex: /rm\s+-rf\s+\/?|del\s+\/s\s+\/q/i, weight: 25 },
+      { label: "PowerShell encoded", regex: /powershell\s+-enc\s+[A-Za-z0-9+/=]{10,}/i, weight: 22 },
+      { label: "Regedit modification", regex: /reg\s+add\s+HK/i, weight: 12 },
+      { label: "exec on input", regex: /exec\s*\(.*input\s*\(/i, weight: 18 },
+      { label: "pickle load", regex: /pickle\s*\.\s*loads?\s*\(/i, weight: 12 },
+      { label: "Office macro AutoOpen", regex: /AutoOpen|Document_Open/i, weight: 20 },
+    ];
+
+    // ---------- DOM ----------
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const browseFilesBtn = document.getElementById("browseFilesBtn");
+    const scanBtn = document.getElementById("scanBtn");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const filesList = document.getElementById("filesList");
+    const sizeThresholdMbInput = document.getElementById("sizeThresholdMb");
+    const scanBytesMbInput = document.getElementById("scanBytesMb");
+    const sourceLocationInput = document.getElementById("sourceLocation");
+    const resultsTableWrapper = document.getElementById("resultsTableWrapper");
+    const resultsBody = document.getElementById("resultsBody");
+    const resultsEmpty = document.getElementById("resultsEmpty");
+    const analysisTableWrapper = document.getElementById("analysisTableWrapper");
+    const analysisBody = document.getElementById("analysisBody");
+    const analysisEmpty = document.getElementById("analysisEmpty");
+    const exportReportBtn = document.getElementById("exportReportBtn");
+    const chatForm = document.getElementById("chatForm");
+    const chatInput = document.getElementById("chatInput");
+    const chatLog = document.getElementById("chatLog");
+    const quickPromptButtons = document.querySelectorAll(".chip[data-prompt]");
+    const aiBg = document.getElementById("aiBackground");
+    const aiAssistants = document.getElementById("aiAssistants");
+
+    // ---------- State ----------
+    let selectedFiles = [];
+    let lastScanReport = [];
+
+    // ---------- File selection ----------
+    browseFilesBtn.addEventListener("click", () => fileInput.click());
+
+    function setFiles(files) {
+      selectedFiles = Array.from(files || []);
+      renderFilesList();
+      scanBtn.disabled = selectedFiles.length === 0;
+      analyzeBtn.disabled = selectedFiles.length === 0;
+    }
+
+    fileInput.addEventListener("change", (e) => setFiles(e.target.files));
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer?.files?.length) setFiles(e.dataTransfer.files);
+    });
+
+    function renderFilesList() {
+      if (selectedFiles.length === 0) {
+        filesList.classList.add("empty");
+        filesList.innerHTML = "<p>No files selected yet.</p>";
+        return;
+      }
+      filesList.classList.remove("empty");
+      const items = selectedFiles.map(f => {
+        const ext = getFileExtension(f.name) || "(no ext)";
+        return `<div class="file-row"><strong>${f.name}</strong> • ${formatBytes(f.size)} • ext: ${ext}</div>`;
+      }).join("");
+      filesList.innerHTML = items;
+    }
+
+    // ---------- Scan logic ----------
+    scanBtn.addEventListener("click", async () => {
+      const sizeThresholdMb = Math.max(1, parseInt(sizeThresholdMbInput.value || "100", 10));
+      const scanBytesMb = Math.max(1, parseInt(scanBytesMbInput.value || "2", 10));
+      const sourceText = (sourceLocationInput.value || "").trim().toLowerCase();
+
+      resultsBody.innerHTML = "";
+      resultsTableWrapper.classList.add("hidden");
+      resultsEmpty.classList.remove("hidden");
+
+      const report = [];
+      const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+      
+      for (const file of selectedFiles) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('source', sourceText);
+        formData.append('size_threshold_mb', String(sizeThresholdMb));
+        formData.append('scan_bytes_mb', String(scanBytesMb));
+        
+        let fileReport = {
+            name: file.name,
+            size: file.size,
+            sizeHuman: formatBytes(file.size),
+            ext: getFileExtension(file.name),
+            extType: knownExtensions[getFileExtension(file.name)] || "unknown",
+            mime: file.type || "",
+            source: sourceText || "unspecified",
+            textScannedBytes: file.size,
+            issues: [],
+            riskScore: 0,
+            riskLevel: "low"
+        };
+
+        try {
+            const response = await fetch(`${baseUrl}/scan`, {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!response.ok) {
+                throw new Error(`Server error: ${response.statusText}`);
+            }
+
+            const data = await response.json();
+            
+            // Map backend data to report format
+            fileReport.issues = data.issues.map(i => ({
+                label: i.label,
+                sev: i.sev
+            }));
+            fileReport.riskLevel = data.risk || "low";
+            if (typeof data.risk_score === "number") {
+              fileReport.riskScore = data.risk_score;
+            } else {
+              fileReport.riskScore = data.risk === 'high' ? 80 : data.risk === 'medium' ? 50 : 10;
+            }
+            fileReport.sha256 = data.sha256 || "";
+            fileReport.blockRecommended = Boolean(data.block_recommended);
+            fileReport.blockReason = data.block_reason || "";
+            fileReport.source = data.source || sourceText || "unspecified";
+            fileReport.isBug = Boolean(data.is_bug);
+            fileReport.bugSummary = data.bug_summary || "";
+
+        } catch (err) {
+            console.error(err);
+            fileReport.issues.push({ label: `Scan failed: ${err.message}`, sev: "medium" });
+        }
+        report.push(fileReport);
+      }
+
+      lastScanReport = report;
+      renderResults(report);
+      exportReportBtn.disabled = report.length === 0;
+      reactToScan(report);
+    });
+
+    function renderResults(report) {
+      if (!report || report.length === 0) {
+        resultsTableWrapper.classList.add("hidden");
+        resultsEmpty.classList.remove("hidden");
+        return;
+      }
+      resultsEmpty.classList.add("hidden");
+      resultsTableWrapper.classList.remove("hidden");
+      resultsBody.innerHTML = report.map(row => {
+        const issueBadges = row.issues.length
+          ? row.issues.map(i => `<span class="issue"><span class="sev">${i.sev.toUpperCase()}</span> ${i.label}</span>`).join("")
+          : '<span class="muted">No issues found</span>';
+        const riskText = row.blockRecommended
+          ? `BLOCK • ${row.riskLevel.toUpperCase()} • ${row.riskScore}`
+          : `${row.riskLevel.toUpperCase()} • ${row.riskScore}`;
+        return `
+          <tr>
+            <td>${row.name}</td>
+            <td>${row.sizeHuman}</td>
+            <td>${row.extType} ${row.ext ? `(.${row.ext})` : ""}</td>
+            <td>${row.source || "unspecified"}</td>
+            <td class="tiny">${row.sha256 || ""}</td>
+            <td>${issueBadges}</td>
+            <td><span class="badge ${row.riskLevel}">${riskText}</span></td>
+            <td><span class="badge ${row.isBug ? 'high' : 'low'}" title="${(row.bugSummary||'').replace(/"/g,'&quot;')}">${row.isBug ? 'BUG' : 'OK'}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // ---------- Export report (CSV for Excel) ----------
+    exportReportBtn.addEventListener("click", () => {
+      if (!lastScanReport.length) return;
+      const header = [
+        "File","Size (human)","Size (bytes)","Extension","Type","MIME","SHA-256",
+        "Source","Text scanned (bytes)","Risk level","Risk score","Bug","Bug summary","Block recommended","Block reason","Issues count","Issues"
+      ];
+      const rows = lastScanReport.map(item => {
+        const issuesCount = item.issues?.length || 0;
+        const issuesText = (item.issues || []).map(i => `${i.sev.toUpperCase()}: ${i.label}`).join("; ");
+        const cols = [
+          item.name,
+          item.sizeHuman,
+          String(item.size),
+          item.ext || "",
+          item.extType || "",
+          item.mime || "",
+          item.sha256 || "",
+          item.source || "",
+          String(item.textScannedBytes || 0),
+          item.riskLevel || "",
+          String(item.riskScore || 0),
+          item.isBug ? "BUG" : "OK",
+          item.bugSummary || "",
+          item.blockRecommended ? "YES" : "NO",
+          item.blockReason || "",
+          String(issuesCount),
+          issuesText
+        ];
+        return cols.map(v => {
+          const s = v == null ? "" : String(v);
+          if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+          return s;
+        }).join(",");
+      });
+      const csv = [header.join(",")].concat(rows).join("\n");
+      const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "scan-report.csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    });
+
+    // ---------- Analyze logic ----------
+    analyzeBtn.addEventListener("click", async () => {
+      const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+      analysisBody.innerHTML = "";
+      analysisTableWrapper.classList.add("hidden");
+      analysisEmpty.classList.remove("hidden");
+      const rows = [];
+      for (const file of selectedFiles) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('limit_mb', String(Math.max(1, parseInt(scanBytesMbInput.value || "2", 10))));
+        try {
+          const resp = await fetch(`${baseUrl}/analyze`, { method: 'POST', body: formData });
+          if (!resp.ok) throw new Error(`Server error: ${resp.statusText}`);
+          const data = await resp.json();
+          const type = knownExtensions[getFileExtension(file.name)] || "unknown";
+          const lines = data.metrics?.lines ?? "";
+          const words = data.metrics?.words ?? "";
+          const topWords = (data.metrics?.top_words || []).map(x => `${x.word}(${x.count})`).join(", ");
+          const preview = (data.is_text ? (data.preview_text || "").slice(0, 512) : data.preview_hex || "");
+          rows.push(`
+            <tr>
+              <td>${data.filename}</td>
+              <td>${type}</td>
+              <td>${lines}</td>
+              <td>${words}</td>
+              <td class="tiny">${topWords}</td>
+              <td class="tiny">${preview ? preview.replace(/</g,"&lt;").replace(/>/g,"&gt;") : ""}</td>
+            </tr>
+          `);
+        } catch (err) {
+          rows.push(`
+            <tr>
+              <td>${file.name}</td>
+              <td colspan="5" class="muted">Analyze failed: ${err.message}</td>
+            </tr>
+          `);
+        }
+      }
+      if (rows.length) {
+        analysisBody.innerHTML = rows.join("");
+        analysisEmpty.classList.add("hidden");
+        analysisTableWrapper.classList.remove("hidden");
+      }
+    });
+
+    // ---------- AI Fix Assistant (offline heuristics) ----------
+    const tipsLibrary = [
+      {
+        match: /phone|android|iphone|hang|freez|lag|slow/i,
+        title: "Phone is hanging or freezing",
+        steps: [
+          "Restart the phone to clear memory.",
+          "Free up storage: keep at least 2–3 GB free.",
+          "Uninstall or disable rarely used apps.",
+          "Update apps and OS to the latest version.",
+          "Clear cache for heavy apps (social, browsers).",
+          "Check battery health; overheating can throttle CPU.",
+          "If still slow: backup and perform a factory reset."
+        ]
+      },
+      {
+        match: /app.*crash|crash|stops? work|force close/i,
+        title: "App keeps crashing",
+        steps: [
+          "Update the app to the latest version.",
+          "Clear app cache/data (be careful: data may be reset).",
+          "Reinstall the app.",
+          "Check permissions the app needs.",
+          "Review recent OS updates or device storage issues.",
+          "Check logs (if available) for specific error messages."
+        ]
+      },
+      {
+        match: /internet|wifi|slow.*net|network/i,
+        title: "Slow internet",
+        steps: [
+          "Restart router and modem.",
+          "Test speed via a reliable speed test.",
+          "Change Wi‑Fi band (2.4GHz vs 5GHz) or channel.",
+          "Move closer to the router; reduce interference.",
+          "Check if background downloads or updates are running.",
+          "Contact ISP if speed is consistently below your plan."
+        ]
+      },
+      {
+        match: /overheat|hot|thermal/i,
+        title: "Device overheating",
+        steps: [
+          "Close heavy apps and give the device time to cool.",
+          "Remove case during charging or gaming.",
+          "Avoid direct sunlight; ventilate the area.",
+          "Update drivers/firmware (PC) and apps.",
+          "Clean dust from vents/fans (PC/laptop).",
+          "Consider repasting thermal compound (advanced)."
+        ]
+      },
+      {
+        match: /battery|drain|dies.*fast/i,
+        title: "Battery draining fast",
+        steps: [
+          "Identify top battery consumers in settings.",
+          "Lower screen brightness; enable battery saver.",
+          "Disable background app refresh for non-critical apps.",
+          "Turn off GPS/Bluetooth when not needed.",
+          "Replace aging battery if health is degraded."
+        ]
+      },
+      {
+        match: /blue screen|bsod|stop code/i,
+        title: "Windows Blue Screen (BSOD)",
+        steps: [
+          "Note the stop code and recent changes.",
+          "Update graphics/storage drivers.",
+          "Run memory test (Windows Memory Diagnostic).",
+          "Check disk health: chkdsk and SMART status.",
+          "Scan for malware; remove recent problematic drivers."
+        ]
+      },
+      {
+        match: /.*/i,
+        title: "General troubleshooting",
+        steps: [
+          "Describe what changed recently (updates, installs).",
+          "Reproduce the issue and capture exact error messages.",
+          "Check system storage and memory usage.",
+          "Apply updates and reboot to clear transient issues.",
+          "Search logs for clues (Event Viewer, app logs)."
+        ]
+      }
+    ];
+
+    function appendMessage(role, content) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "msg";
+      const roleEl = document.createElement("div");
+      roleEl.className = "role";
+      roleEl.textContent = role === "user" ? "You" : "Assistant";
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = content;
+      wrapper.appendChild(roleEl);
+      wrapper.appendChild(bubble);
+      chatLog.appendChild(wrapper);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    function generateSuggestions(text) {
+      const entry = tipsLibrary.find(e => e.match.test(text)) || tipsLibrary[tipsLibrary.length - 1];
+      const lines = [`${entry.title}:`].concat(entry.steps.map((s, i) => `${i + 1}. ${s}`));
+      return lines.join("\n");
+    }
+
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = (chatInput.value || "").trim();
+      if (!text) return;
+      appendMessage("user", text);
+      const answer = generateSuggestions(text);
+      appendMessage("assistant", answer);
+      chatInput.value = "";
+    });
+
+    quickPromptButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        chatInput.value = btn.getAttribute("data-prompt") || "";
+        chatForm.requestSubmit();
+      });
+    });
+
+    // ---------- AI Background stars ----------
+    function spawnStars(count = 120) {
+      const w = aiBg.clientWidth || window.innerWidth;
+      const h = aiBg.clientHeight || window.innerHeight;
+      for (let i = 0; i < count; i++) {
+        const s = document.createElement("div");
+        s.className = "star";
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const d = 2 + Math.random() * 2;
+        s.style.left = x + "px";
+        s.style.top = y + "px";
+        s.style.width = d + "px";
+        s.style.height = d + "px";
+        s.style.animationDelay = (Math.random() * 4).toFixed(2) + "s";
+        aiBg.appendChild(s);
+      }
+    }
+    function spawnBlobs(count = 6) {
+      const w = aiBg.clientWidth || window.innerWidth;
+      const h = aiBg.clientHeight || window.innerHeight;
+      for (let i = 0; i < count; i++) {
+        const b = document.createElement("div");
+        b.className = "blob";
+        const size = 220 + Math.random() * 280;
+        const x = Math.random() * (w - size);
+        const y = Math.random() * (h - size);
+        b.style.left = x + "px";
+        b.style.top = y + "px";
+        b.style.width = size + "px";
+        b.style.height = size + "px";
+        b.style.animationDuration = (16 + Math.random() * 12) + "s";
+        b.style.animationDelay = (Math.random() * 6).toFixed(2) + "s";
+        aiBg.appendChild(b);
+      }
+    }
+
+    // ---------- Cute Robot Assistants ----------
+    const robotGreetings = [
+      "Hi! I’m Robo-Spark ⚡ Want a tip?",
+      "Beep boop! Need help scanning? 🤖",
+      "Psst! Try a quick prompt on the right.",
+      "Hello human friend! I can help with bugs."
+    ];
+    const robotNudges = [
+      "Try: “My phone is hanging”",
+      "Try: “My app keeps crashing”",
+      "Click Scan Files after adding files.",
+      "Export a report to share findings."
+    ];
+
+    function robotSVG(fill = "#6aa5ff") {
+      return `
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${fill}"/>
+              <stop offset="100%" stop-color="#385ac7"/>
+            </linearGradient>
+          </defs>
+          <rect x="10" y="18" width="44" height="34" rx="8" fill="url(#g1)" stroke="#2d57a4" stroke-width="2"/>
+          <circle class="eye left" cx="24" cy="34" r="5" fill="#0b1020"/>
+          <circle class="eye right" cx="40" cy="34" r="5" fill="#0b1020"/>
+          <rect x="22" y="44" width="20" height="4" rx="2" fill="#0b1020" opacity="0.65"/>
+          <line x1="32" y1="10" x2="32" y2="18" stroke="${fill}" stroke-width="3"/>
+          <circle cx="32" cy="8" r="3" fill="${fill}" />
+          <rect class="arm" x="6" y="24" width="10" height="6" rx="3" fill="${fill}" />
+          <rect class="arm" x="48" y="24" width="10" height="6" rx="3" fill="${fill}" transform="scale(-1,1) translate(-106,0)"/>
+        </svg>
+      `;
+    }
+
+    function makeRobot(color, greeting) {
+      const el = document.createElement("button");
+      el.className = "robot";
+      el.type = "button";
+      el.setAttribute("title", "Click for a tip");
+      el.innerHTML = robotSVG(color);
+      el.addEventListener("click", () => {
+        el.classList.remove("alert");
+        el.classList.add("wave");
+        setTimeout(() => el.classList.remove("wave"), 800);
+        appendMessage("assistant", `${greeting}\n${robotNudges[Math.floor(Math.random()*robotNudges.length)]}`);
+      });
+      return el;
+    }
+
+    function dockRobots() {
+      const colors = ["#6aa5ff", "#29cc7a", "#ffb020"];
+      const msgs = robotGreetings.slice();
+      for (let i = 0; i < 3; i++) {
+        const r = makeRobot(colors[i % colors.length], msgs[i % msgs.length]);
+        r.style.animationDelay = (i * 0.8) + "s";
+        aiAssistants.appendChild(r);
+      }
+    }
+
+    function reactToScan(report) {
+      if (!Array.isArray(report) || report.length === 0) return;
+      const worst = report.reduce((acc, x) => acc || x.riskLevel === "high" ? "high" : x.riskLevel === "medium" ? (acc || "medium") : (acc || "low"), "");
+      const robots = aiAssistants.querySelectorAll(".robot");
+      robots.forEach((r, idx) => {
+        if (worst === "high") {
+          r.classList.add("alert");
+          setTimeout(() => r.classList.remove("alert"), 1600 + idx * 150);
+        } else {
+          r.classList.add("wave");
+          setTimeout(() => r.classList.remove("wave"), 900 + idx * 120);
+        }
+      });
+      if (worst === "high") {
+        appendMessage("assistant", "Alert: High risk detected in scan. Consider quarantining suspicious files and reviewing the issues listed.");
+      } else if (worst === "medium") {
+        appendMessage("assistant", "Heads up: Some medium risks found. Review suspicious code patterns and source origins.");
+      } else {
+        appendMessage("assistant", "Good news: Only low risk items found. Stay cautious with unknown sources.");
+      }
+    }
+
+    // Init visuals
+    spawnStars(140);
+    spawnBlobs(6);
+    dockRobots();
+  </script>
+</body>
+</html>

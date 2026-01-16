@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>File Analysis Result</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f9f9f9; text-align: center; padding: 50px; }
+    .box { background: white; padding: 30px; border-radius: 12px; display: inline-block; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+    .safe { color: green; font-weight: bold; }
+    .bug { color: red; font-weight: bold; }
+    a { display: block; margin-top: 20px; text-decoration: none; color: #333; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Analysis Result</h2>
+    <p><strong>File:</strong> {{ filename }}</p>
+    {% if result.bug %}
+      <p class="bug">⚠ Bug File Detected!</p>
+      <p>Reason: {{ result.reason }}</p>
+    {% else %}
+      <p class="safe">✅ File is Safe</p>
+      <p>{{ result.reason }}</p>
+    {% endif %}
+    <a href="{{ url_for('index') }}">🔙 Analyze Another File</a>
+  </div>
+</body>
+</html>
