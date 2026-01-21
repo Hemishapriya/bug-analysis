@@ -2,6 +2,8 @@ import os
 import hashlib
 import re
 import json
+import time
+from collections import deque
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 
@@ -34,10 +36,114 @@ PATTERN_RULES = [
     {"label": "exec on input", "regex": r"exec\s*\(.*input\s*\(", "sev": "high", "weight": 18},
     {"label": "pickle load", "regex": r"pickle\s*\.\s*loads?\s*\(", "sev": "medium", "weight": 12},
     {"label": "Office macro AutoOpen", "regex": r"AutoOpen|Document_Open", "sev": "high", "weight": 20},
+    {"label": "Hardcoded Flask SECRET_KEY", "regex": r"SECRET_KEY\s*=\s*['\"][^'\"]{8,}['\"]", "sev": "high", "weight": 24},
+    {"label": "Hardcoded DB credentials", "regex": r"SQLALCHEMY_DATABASE_URI\s*=\s*['\"][^'\"]*://[^'\"]+@[^'\"]+['\"]", "sev": "high", "weight": 24},
+    {"label": "C insecure functions", "regex": r"\b(gets|strcpy|strcat|sprintf)\s*\(", "sev": "high", "weight": 22},
+    {"label": "C system()", "regex": r"\bsystem\s*\(", "sev": "high", "weight": 22},
+    {"label": "Java Runtime.exec", "regex": r"Runtime\s*\.?\s*getRuntime\s*\(\)\s*\.?\s*exec\s*\(", "sev": "high", "weight": 22},
+    {"label": "Java SQL concat", "regex": r"execute(?:Query|Update)\s*\(\s*\".*\"\s*\+", "sev": "medium", "weight": 18},
+    {"label": "JS innerHTML assignment", "regex": r"\.innerHTML\s*=", "sev": "medium", "weight": 12},
+    {"label": "Hardcoded credential keyword", "regex": r"\b(api[_-]?key|secret|password|token)\b\s*=\s*['\"][^'\"]+['\"]", "sev": "high", "weight": 24},
 ]
+
+FIX_SUGGESTIONS = {
+    "Inline <script>": {
+        "desc": "Avoid inline scripts and enforce a Content Security Policy.",
+        "fixed_code": "<script src=\"/static/app.js\"></script>"
+    },
+    "eval()": {
+        "desc": "Do not use eval. Parse or explicitly map functions.",
+        "fixed_code": "const safe = JSON.parse(input)"
+    },
+    "document.write()": {
+        "desc": "Avoid document.write; manipulate the DOM safely.",
+        "fixed_code": "document.getElementById('id').textContent = text"
+    },
+    "JS innerHTML assignment": {
+        "desc": "Avoid assigning raw HTML from untrusted sources.",
+        "fixed_code": "el.textContent = userInput"
+    },
+    "Hardcoded Flask SECRET_KEY": {
+        "desc": "Load secret from environment or .env, not hardcoded.",
+        "fixed_code": "from dotenv import load_dotenv\nimport os\nload_dotenv()\napp.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or os.urandom(24).hex()"
+    },
+    "Hardcoded DB credentials": {
+        "desc": "Use environment variables for database credentials.",
+        "fixed_code": "from dotenv import load_dotenv\nimport os\nload_dotenv()\napp.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL')"
+    },
+    "C insecure functions": {
+        "desc": "Replace unsafe C functions with bounded alternatives.",
+        "fixed_code": "fgets(buf, sizeof(buf), stdin);\nstrncpy(dst, src, sizeof(dst)-1);\nsnprintf(buf, sizeof(buf), \"%s\", src);"
+    },
+    "C system()": {
+        "desc": "Avoid system(); use safe APIs and validate inputs.",
+        "fixed_code": "// remove system() and implement safe subprocess handling"
+    },
+    "Java Runtime.exec": {
+        "desc": "Validate inputs and prefer ProcessBuilder with arguments.",
+        "fixed_code": "ProcessBuilder pb = new ProcessBuilder(\"cmd\", \"/c\", \"dir\");\npb.redirectErrorStream(true);\nProcess p = pb.start();"
+    },
+    "Java SQL concat": {
+        "desc": "Use prepared statements instead of string concatenation.",
+        "fixed_code": "PreparedStatement ps = conn.prepareStatement(\"SELECT * FROM users WHERE id=?\");\nps.setInt(1, id);"
+    },
+    "Hardcoded credential keyword": {
+        "desc": "Move credentials to environment or secrets manager.",
+        "fixed_code": "secret = os.environ.get('SECRET')"
+    }
+}
 
 BLOCKLIST_SHA256 = set()
 ALLOWLIST_SHA256 = set()
+
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+SECURITY_CFG = {
+    "allowed_exts": {"py","js","jsx","ts","tsx","java","c","h","cpp","html","htm","css","json","md","txt"},
+    "blocked_exts": {"exe","dll","sys","bat","cmd","ps1","msi","apk","dmg","pkg","app"},
+    "archive_exts": {"zip","7z","rar","tar","gz","tgz","bz2"},
+    "rate_window_sec": 60,
+    "rate_max": 90,
+}
+QUARANTINE_DIR = os.path.join(os.path.dirname(__file__), "quarantine")
+RATE_STORE = {}
+
+def _client_ip():
+    return request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote_addr or "unknown"
+
+def _rate_limited(key: str) -> bool:
+    now = time.time()
+    window = SECURITY_CFG["rate_window_sec"]
+    q = RATE_STORE.get(key)
+    if q is None:
+        q = deque()
+        RATE_STORE[key] = q
+    while q and now - q[0] > window:
+        q.popleft()
+    if len(q) >= SECURITY_CFG["rate_max"]:
+        return True
+    q.append(now)
+    return False
+
+def _safe_name(name: str) -> str:
+    base = os.path.basename(name or "")
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
+    return base[:140] or "file"
+
+def quarantine_file(filename: str, content: bytes, meta: dict) -> str:
+    try:
+        if not os.path.isdir(QUARANTINE_DIR):
+            os.makedirs(QUARANTINE_DIR, exist_ok=True)
+        sha = hashlib.sha256(content).hexdigest()
+        safe = _safe_name(filename)
+        base = f"{safe}.{sha[:12]}"
+        fpath = os.path.join(QUARANTINE_DIR, base)
+        with open(fpath, "wb") as f:
+            f.write(content[:min(len(content), 10 * 1024 * 1024)])
+        with open(fpath + ".json", "w", encoding="utf-8") as jf:
+            jf.write(json.dumps(meta, ensure_ascii=False))
+        return fpath
+    except Exception:
+        return ""
 
 
 def compute_risk(size_bytes, issues, is_text):
@@ -92,6 +198,9 @@ def index():
 
 @app.route('/scan', methods=['POST'])
 def scan_file():
+    ip = _client_ip()
+    if _rate_limited(f"scan:{ip}"):
+        return jsonify({"error": "Rate limit exceeded"}), 429
     if 'file' not in request.files:
         return jsonify({"error": "No file part"}), 400
     
@@ -125,6 +234,21 @@ def scan_file():
             text_content = ""
             is_text = False
 
+        fname = file.filename or ""
+        fname_base = os.path.basename(fname)
+        ext_match = re.search(r"\.([A-Za-z0-9]+)$", fname_base)
+        ext = ext_match.group(1).lower() if ext_match else ""
+        if ext in SECURITY_CFG["blocked_exts"]:
+            issues.append({"label": "Blocked executable type", "sev": "high"})
+            bug_reasons.append("Blocked executable type")
+            is_text = False
+        if ext in SECURITY_CFG["archive_exts"]:
+            issues.append({"label": "Archive file not allowed", "sev": "high"})
+            bug_reasons.append("Archive file not allowed")
+            is_text = False
+        if ext and ext not in SECURITY_CFG["allowed_exts"] and ext not in SECURITY_CFG["blocked_exts"] and ext not in SECURITY_CFG["archive_exts"]:
+            issues.append({"label": "Unknown extension type", "sev": "medium"})
+
         if is_text:
             for rule in PATTERN_RULES:
                 try:
@@ -133,7 +257,14 @@ def scan_file():
                         snippet = text_content[max(0, m.start()-40): m.end()+40]
                         issues.append({"label": rule["label"], "sev": rule["sev"]})
                         bug_reasons.append(rule["label"])
-                        bug_details.append({"reason": rule["label"], "line": line_no, "snippet": snippet})
+                        fix = FIX_SUGGESTIONS.get(rule["label"], {})
+                        bug_details.append({
+                            "reason": rule["label"],
+                            "line": line_no,
+                            "snippet": snippet,
+                            "fix_desc": fix.get("desc"),
+                            "fixed_code": fix.get("fixed_code")
+                        })
                 except re.error:
                     pass
 
@@ -162,8 +293,6 @@ def scan_file():
         elif any(k in source_text for k in ["email","attachment","usb","torrent","download"]):
             issues.append({"label": "Potentially unsafe source", "sev": "medium"})
 
-        fname = file.filename or ""
-        fname_base = os.path.basename(fname)
         if len(fname_base) > 120:
             issues.append({"label": "Filename is very long", "sev": "medium"})
             bug_reasons.append("Filename length suspicious")
@@ -179,6 +308,8 @@ def scan_file():
 
         block_recommended = False
         block_reason = ""
+        quarantined = False
+        quarantine_path = ""
 
         if sha256 in BLOCKLIST_SHA256:
             block_recommended = True
@@ -194,6 +325,15 @@ def scan_file():
             risk_score = min(risk_score, 30)
             risk_level = "low"
 
+        if ext in SECURITY_CFG["blocked_exts"] or ext in SECURITY_CFG["archive_exts"]:
+            block_recommended = True
+            if ext in SECURITY_CFG["blocked_exts"]:
+                block_reason = "Executable type blocked"
+            elif ext in SECURITY_CFG["archive_exts"]:
+                block_reason = "Archive type blocked"
+            risk_score = max(risk_score, 90)
+            risk_level = "high"
+
         is_bug = bool(bug_reasons or risk_level == "high")
         bug_summary = ""
         if is_bug:
@@ -202,6 +342,22 @@ def scan_file():
                 if r not in uniq:
                     uniq.append(r)
             bug_summary = "Bug file detected due to: " + ", ".join(uniq)
+
+        if block_recommended or risk_level == "high":
+            meta = {
+                "filename": fname_base,
+                "sha256": sha256,
+                "risk": risk_level,
+                "risk_score": risk_score,
+                "reasons": bug_reasons,
+                "source": source_text,
+                "size": size,
+                "time": int(time.time())
+            }
+            qp = quarantine_file(fname_base, content, meta)
+            if qp:
+                quarantined = True
+                quarantine_path = qp
 
         return jsonify({
             "filename": file.filename,
@@ -216,7 +372,9 @@ def scan_file():
             "source": source_text,
             "is_bug": is_bug,
             "bug_summary": bug_summary,
-            "bug_details": bug_details
+            "bug_details": bug_details,
+            "quarantined": quarantined,
+            "quarantine_path": quarantine_path and os.path.basename(quarantine_path)
         })
 
     except Exception as e:
@@ -232,6 +390,9 @@ def _ext(name: str) -> str:
 
 @app.route('/analyze', methods=['POST'])
 def analyze_file():
+    ip = _client_ip()
+    if _rate_limited(f"analyze:{ip}"):
+        return jsonify({"error": "Rate limit exceeded"}), 429
     if 'file' not in request.files:
         return jsonify({"error": "No file part"}), 400
     f = request.files['file']

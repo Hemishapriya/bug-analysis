@@ -807,7 +807,7 @@
       `;
     }
 
-    function makeRobot(color, greeting) {
+    function makeRobot(color, greeting, mode) {
       const el = document.createElement("button");
       el.className = "robot";
       el.type = "button";
@@ -817,7 +817,11 @@
         el.classList.remove("alert");
         el.classList.add("wave");
         setTimeout(() => el.classList.remove("wave"), 800);
-        appendMessage("assistant", `${greeting}\n${robotNudges[Math.floor(Math.random()*robotNudges.length)]}`);
+        if (mode === "analyze") {
+          openCodeAnalyzeModal();
+        } else {
+          appendMessage("assistant", `${greeting}\n${robotNudges[Math.floor(Math.random()*robotNudges.length)]}`);
+        }
       });
       return el;
     }
@@ -825,11 +829,149 @@
     function dockRobots() {
       const colors = ["#6aa5ff", "#29cc7a", "#ffb020"];
       const msgs = robotGreetings.slice();
-      for (let i = 0; i < 3; i++) {
-        const r = makeRobot(colors[i % colors.length], msgs[i % msgs.length]);
+      for (let i = 0; i < 2; i++) {
+        const mode = i === 1 ? "analyze" : "chat";
+        const r = makeRobot(colors[i % colors.length], msgs[i % msgs.length], mode);
         r.style.animationDelay = (i * 0.8) + "s";
         aiAssistants.appendChild(r);
       }
+    }
+
+    function openCodeAnalyzeModal() {
+      const overlay = document.createElement("div");
+      overlay.style.position = "fixed";
+      overlay.style.inset = "0";
+      overlay.style.background = "rgba(0,0,0,0.5)";
+      overlay.style.zIndex = "9999";
+      const modal = document.createElement("div");
+      modal.style.width = "720px";
+      modal.style.maxWidth = "95vw";
+      modal.style.background = "#121833";
+      modal.style.border = "1px solid var(--border)";
+      modal.style.borderRadius = "12px";
+      modal.style.padding = "16px";
+      modal.style.margin = "10vh auto";
+      const title = document.createElement("h3");
+      title.textContent = "Analyze Code Snippet";
+      const langRow = document.createElement("div");
+      langRow.style.display = "grid";
+      langRow.style.gridTemplateColumns = "1fr 2fr";
+      langRow.style.gap = "8px";
+      const langLabel = document.createElement("label");
+      langLabel.textContent = "Language";
+      const langSelect = document.createElement("select");
+      ["python","cpp","c","java","html","css","js"].forEach(l => {
+        const opt = document.createElement("option");
+        opt.value = l;
+        opt.textContent = l.toUpperCase();
+        langSelect.appendChild(opt);
+      });
+      langRow.appendChild(langLabel);
+      langRow.appendChild(langSelect);
+      const textarea = document.createElement("textarea");
+      textarea.style.width = "100%";
+      textarea.style.height = "260px";
+      textarea.style.background = "#0e1430";
+      textarea.style.color = "var(--text)";
+      textarea.style.border = "1px solid var(--border)";
+      textarea.style.borderRadius = "8px";
+      textarea.style.padding = "10px 12px";
+      textarea.placeholder = "Paste code here…";
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.justifyContent = "flex-end";
+      actions.style.gap = "8px";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.className = "secondary";
+      cancelBtn.type = "button";
+      cancelBtn.textContent = "Cancel";
+      const analyzeBtn2 = document.createElement("button");
+      analyzeBtn2.className = "primary";
+      analyzeBtn2.type = "button";
+      analyzeBtn2.textContent = "Analyze";
+      actions.appendChild(cancelBtn);
+      actions.appendChild(analyzeBtn2);
+      modal.appendChild(title);
+      modal.appendChild(langRow);
+      modal.appendChild(textarea);
+      modal.appendChild(actions);
+      overlay.appendChild(modal);
+      document.body.appendChild(overlay);
+      cancelBtn.addEventListener("click", () => overlay.remove());
+      analyzeBtn2.addEventListener("click", async () => {
+        const code = (textarea.value || "").trim();
+        if (!code) return;
+        const lang = langSelect.value || "txt";
+        const extMap = { python:"py", cpp:"cpp", c:"c", java:"java", html:"html", css:"css", js:"js" };
+        const ext = extMap[lang] || "txt";
+        const file = new File([code], `assistant-snippet.${ext}`, { type: "text/plain" });
+        const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('source', 'assistant');
+        fd.append('size_threshold_mb', String(Math.max(1, parseInt(sizeThresholdMbInput.value || "100", 10))));
+        fd.append('scan_bytes_mb', String(Math.max(1, parseInt(scanBytesMbInput.value || "2", 10))));
+        try {
+          const resp = await fetch(`${baseUrl}/scan`, { method: 'POST', body: fd });
+          if (!resp.ok) throw new Error(`Server error: ${resp.statusText}`);
+          const data = await resp.json();
+          openBugReportWindow([data]);
+          overlay.remove();
+        } catch (e) {
+          appendMessage("assistant", `Analyze failed: ${e.message}`);
+        }
+      });
+    }
+
+    function openBugReportWindow(items) {
+      const now = new Date();
+      const dateStr = now.toLocaleString();
+      const totalBugs = items.reduce((acc, it) => acc + (Array.isArray(it.issues) ? it.issues.length : 0), 0);
+      const html = `
+      <!doctype html><html><head><meta charset="utf-8"><title>Bug Report</title>
+      <style>
+        body{font-family:Inter,Arial,sans-serif;background:#f5f7fb;color:#21263a;margin:0}
+        .container{max-width:940px;margin:24px auto;padding:0 16px}
+        .header{background:#fff;border:1px solid #e5e9f5;border-radius:10px;padding:18px 20px}
+        .title{margin:0;font-size:22px}
+        .meta{color:#53618b;font-size:14px}
+        .section{background:#fff;border:1px solid #e5e9f5;border-radius:10px;margin-top:14px;padding:18px 20px}
+        .bug{border-top:1px solid #e5e9f5;padding-top:14px;margin-top:14px}
+        .code{background:#0f172a;color:#e6e8f1;border-radius:8px;padding:12px;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;overflow:auto}
+        .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;margin-left:8px}
+        .high{background:#ffe6e6;color:#b00020}
+        .medium{background:#fff4e0;color:#b26b00}
+        .low{background:#e8fff2;color:#006b3c}
+        .print{margin-top:10px}
+      </style></head><body>
+      <div class="container">
+        <div class="header">
+          <h1 class="title">Static Application Security Testing Report</h1>
+          <div class="meta">Generated: ${dateStr} • Bugs: ${totalBugs}</div>
+          <div class="print"><button onclick="window.print()">Print / Save PDF</button></div>
+        </div>
+        ${items.map((it, idx) => `
+          <div class="section">
+            <div><strong>File:</strong> ${it.filename || ''}</div>
+            <div><strong>Risk:</strong> ${String(it.risk || '').toUpperCase()} <span class="badge ${it.risk || 'low'}">${it.risk_score || 0}</span></div>
+            ${(Array.isArray(it.bug_details) && it.bug_details.length ? it.bug_details : []).map((b, j) => `
+              <div class="bug">
+                <h3>Bug #${j+1}: ${b.reason}</h3>
+                <div>Severity: ${(it.issues||[]).find(i=>i.label===b.reason)?.sev || 'medium'}</div>
+                ${b.line ? `<div>Line: ${b.line}</div>` : ''}
+                ${b.snippet ? `<div class="code"><pre>${String(b.snippet).replace(/</g,'&lt;').replace(/>/g,'&gt;')}</pre></div>` : ''}
+                ${b.fix_desc ? `<h4>Description</h4><p>${b.fix_desc}</p>` : ''}
+                ${b.fixed_code ? `<h4>Fixed Code</h4><div class="code"><pre>${String(b.fixed_code).replace(/</g,'&lt;').replace(/>/g,'&gt;')}</pre></div>` : ''}
+              </div>
+            `).join("")}
+          </div>
+        `).join("")}
+      </div></body></html>`;
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return w;
     }
 
     function reactToScan(report) {
