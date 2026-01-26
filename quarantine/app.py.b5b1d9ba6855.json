@@ -1,0 +1,1 @@
+{"filename": "app.py", "sha256": "b5b1d9ba68556029464f447db9598fdeaea0e22bad2444543d48216da3be0f5e", "risk": "high", "risk_score": 85, "reasons": ["Hardcoded Flask SECRET_KEY"], "source": "", "size": 73033, "time": 1769451374}

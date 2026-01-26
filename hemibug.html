@@ -99,6 +99,44 @@
       position:absolute; width:2px; height:2px; background:#9fb6ff; border-radius:50%;
       opacity:0.6; animation: twinkle 4s infinite ease-in-out;
     }
+
+    /* Bug Story Styles */
+    .story-block {
+        margin-top: 1rem;
+        padding: 1.5rem;
+        background: #f8f9fa;
+        border-left: 5px solid #007bff;
+        border-radius: 6px;
+        color: #333;
+        font-family: 'Segoe UI', sans-serif;
+    }
+    .story-block h4 {
+        margin-top: 0;
+        color: #d9534f;
+        font-size: 1.1em;
+        margin-bottom: 0.8rem;
+    }
+    .story-block p {
+        margin: 0.5rem 0;
+        line-height: 1.5;
+    }
+    .story-intro {
+        font-size: 1.1em;
+        color: #555;
+        margin-bottom: 1.5rem;
+        padding: 1rem;
+        background: #fff;
+        border-bottom: 2px solid #eee;
+    }
+    .prevention {
+        margin-top: 1rem;
+        background: #e9f7ef;
+        padding: 1rem;
+        border-radius: 4px;
+        color: #155724;
+        border: 1px solid #c3e6cb;
+    }
+    
     @keyframes twinkle { 0%,100%{opacity:.2; transform:scale(1)} 50%{opacity:.9; transform:scale(1.8)} }
     @keyframes hueShift {
       0%   { filter: hue-rotate(0deg) saturate(1); }
@@ -174,9 +212,90 @@
       70% { box-shadow: 0 0 0 12px rgba(255,95,95,0) }
       100% { box-shadow: 0 0 0 0 rgba(255,95,95,0) }
     }
+
+    /* Intro Animation Styles */
+    #intro-layer {
+      position: fixed; inset: 0; z-index: 10000;
+      background: radial-gradient(circle at 50% 50%, #050a14 0%, #000 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      transition: opacity 1s ease;
+      perspective: 1000px;
+    }
+    #intro-layer.hidden { opacity: 0; pointer-events: none; }
+
+    .intro-robot {
+      width: 250px; height: 250px;
+      margin-bottom: 1rem;
+      /* Initial state handled by animation */
+      transform-style: preserve-3d;
+      animation: flyInRoundOver 2.5s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+    }
+    
+    /* Complex 3D flying entry */
+    @keyframes flyInRoundOver {
+      0% {
+        transform: translate(-100vw, -50vh) rotateZ(-720deg) scale(0.2);
+        opacity: 0;
+      }
+      60% {
+        transform: translate(0, 0) rotateZ(20deg) scale(1.1);
+        opacity: 1;
+      }
+      80% {
+        transform: rotateZ(-10deg) scale(1);
+      }
+      100% {
+        transform: translate(0, 0) rotateZ(0) scale(1);
+      }
+    }
+
+    /* Floating effect after entry */
+    .intro-robot.floating {
+      animation: robotFloat 3s ease-in-out infinite;
+    }
+    @keyframes robotFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-15px); }
+    }
+
+    .intro-title {
+      font-size: 4rem; font-weight: 800; color: #fff;
+      text-shadow: 0 0 40px rgba(106,165,255,0.6);
+      opacity: 0; transform: translateY(30px);
+      animation: slideUpFade 0.8s ease forwards 1.8s;
+      text-align: center; margin: 0;
+    }
+    .intro-text {
+      max-width: 700px; text-align: center; font-size: 1.5rem;
+      color: #b0c4de; line-height: 1.6;
+      margin-top: 1.5rem; opacity: 0;
+      animation: fadeIn 1s ease forwards 2.5s;
+      padding: 0 20px;
+    }
+
+    @keyframes slideUpFade {
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fadeIn { to { opacity: 1; } }
+
+    .skip-intro {
+      position: absolute; bottom: 30px; right: 30px;
+      background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+      color: rgba(255,255,255,0.7); padding: 10px 20px; border-radius: 30px;
+      cursor: pointer; transition: all 0.2s; font-size: 14px;
+    }
+    .skip-intro:hover { background: rgba(255,255,255,0.2); color: #fff; transform: scale(1.05); }
   </style>
 </head>
 <body>
+  <!-- Intro Animation Layer -->
+  <div id="intro-layer">
+    <div class="intro-robot" id="introRobot"></div>
+    <h1 class="intro-title">Welcome to BUG WORLD</h1>
+    <p class="intro-text">In this tool, software files are scanned, bugs are caught red-handed, fixed on the spot, and given smart suggestions to improve their life choices.</p>
+    <button class="skip-intro" id="skipIntroBtn">Skip Intro ⏩</button>
+  </div>
+
   <header class="app-header">
     <div class="branding">
       <div class="logo">🛡️</div>
@@ -203,16 +322,7 @@
           <p class="hint">Text/code files are deeply inspected. Large/binary files get metadata checks.</p>
         </div>
         <div class="meta">
-          <label for="sourceLocation">Source / Location (optional)</label>
-          <input id="sourceLocation" type="text" placeholder="e.g., Downloads folder, email attachment, unknown" />
-          <div class="grid-2">
-            <label for="sizeThresholdMb">High-risk size threshold (MB)</label>
-            <input id="sizeThresholdMb" type="number" min="1" value="100" />
-            <div class="tiny muted">Files above this size are flagged higher risk.</div>
-            <label for="scanBytesMb">Scan first (MB) of each file</label>
-            <input id="scanBytesMb" type="number" min="1" value="2" />
-            <div class="tiny muted">Sets how much content the Analyze preview shows.</div>
-          </div>
+          <button id="maliciousLinkBtn" class="secondary" style="width: 100%; margin-top: 10px;">🛡️ Malicious Link Identifier</button>
           <button id="scanBtn" class="primary" disabled>Scan Files</button>
           <button id="analyzeBtn" class="secondary" disabled>Analyze Files</button>
         </div>
@@ -293,6 +403,16 @@
 
   <script>
     // ---------- Utilities ----------
+    function escapeHtml(text) {
+      if (!text) return "";
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
     function formatBytes(bytes) {
       if (bytes === 0) return "0 B";
       const k = 1024;
@@ -355,9 +475,7 @@
     const scanBtn = document.getElementById("scanBtn");
     const analyzeBtn = document.getElementById("analyzeBtn");
     const filesList = document.getElementById("filesList");
-    const sizeThresholdMbInput = document.getElementById("sizeThresholdMb");
-    const scanBytesMbInput = document.getElementById("scanBytesMb");
-    const sourceLocationInput = document.getElementById("sourceLocation");
+    const maliciousLinkBtn = document.getElementById("maliciousLinkBtn");
     const resultsTableWrapper = document.getElementById("resultsTableWrapper");
     const resultsBody = document.getElementById("resultsBody");
     const resultsEmpty = document.getElementById("resultsEmpty");
@@ -408,16 +526,16 @@
       filesList.classList.remove("empty");
       const items = selectedFiles.map(f => {
         const ext = getFileExtension(f.name) || "(no ext)";
-        return `<div class="file-row"><strong>${f.name}</strong> • ${formatBytes(f.size)} • ext: ${ext}</div>`;
+        return `<div class="file-row"><strong>${escapeHtml(f.name)}</strong> • ${formatBytes(f.size)} • ext: ${escapeHtml(ext)}</div>`;
       }).join("");
       filesList.innerHTML = items;
     }
 
     // ---------- Scan logic ----------
     scanBtn.addEventListener("click", async () => {
-      const sizeThresholdMb = Math.max(1, parseInt(sizeThresholdMbInput.value || "100", 10));
-      const scanBytesMb = Math.max(1, parseInt(scanBytesMbInput.value || "2", 10));
-      const sourceText = (sourceLocationInput.value || "").trim().toLowerCase();
+      const sizeThresholdMb = 100;
+      const scanBytesMb = 2;
+      const sourceText = "";
 
       resultsBody.innerHTML = "";
       resultsTableWrapper.classList.add("hidden");
@@ -470,6 +588,7 @@
             } else {
               fileReport.riskScore = data.risk === 'high' ? 80 : data.risk === 'medium' ? 50 : 10;
             }
+            fileReport.bugDetails = data.bug_details || [];
             fileReport.sha256 = data.sha256 || "";
             fileReport.blockRecommended = Boolean(data.block_recommended);
             fileReport.blockReason = data.block_reason || "";
@@ -500,21 +619,21 @@
       resultsTableWrapper.classList.remove("hidden");
       resultsBody.innerHTML = report.map(row => {
         const issueBadges = row.issues.length
-          ? row.issues.map(i => `<span class="issue"><span class="sev">${i.sev.toUpperCase()}</span> ${i.label}</span>`).join("")
+          ? row.issues.map(i => `<span class="issue"><span class="sev">${escapeHtml(i.sev.toUpperCase())}</span> ${escapeHtml(i.label)}</span>`).join("")
           : '<span class="muted">No issues found</span>';
         const riskText = row.blockRecommended
-          ? `BLOCK • ${row.riskLevel.toUpperCase()} • ${row.riskScore}`
-          : `${row.riskLevel.toUpperCase()} • ${row.riskScore}`;
+          ? `BLOCK • ${escapeHtml(row.riskLevel.toUpperCase())} • ${row.riskScore}`
+          : `${escapeHtml(row.riskLevel.toUpperCase())} • ${row.riskScore}`;
         return `
           <tr>
-            <td>${row.name}</td>
-            <td>${row.sizeHuman}</td>
-            <td>${row.extType} ${row.ext ? `(.${row.ext})` : ""}</td>
-            <td>${row.source || "unspecified"}</td>
-            <td class="tiny">${row.sha256 || ""}</td>
+            <td>${escapeHtml(row.name)}</td>
+            <td>${escapeHtml(row.sizeHuman)}</td>
+            <td>${escapeHtml(row.extType)} ${row.ext ? `(.${escapeHtml(row.ext)})` : ""}</td>
+            <td>${escapeHtml(row.source || "unspecified")}</td>
+            <td class="tiny">${escapeHtml(row.sha256 || "")}</td>
             <td>${issueBadges}</td>
-            <td><span class="badge ${row.riskLevel}">${riskText}</span></td>
-            <td><span class="badge ${row.isBug ? 'high' : 'low'}" title="${(row.bugSummary||'').replace(/"/g,'&quot;')}">${row.isBug ? 'BUG' : 'OK'}</span></td>
+            <td><span class="badge ${escapeHtml(row.riskLevel)}">${riskText}</span></td>
+            <td><span class="badge ${row.isBug ? 'high' : 'low'}" title="${escapeHtml(row.bugSummary||'')}">${row.isBug ? 'BUG' : 'OK'}</span></td>
           </tr>
         `;
       }).join("");
@@ -575,7 +694,7 @@
       for (const file of selectedFiles) {
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('limit_mb', String(Math.max(1, parseInt(scanBytesMbInput.value || "2", 10))));
+        formData.append('limit_mb', "2");
         try {
           const resp = await fetch(`${baseUrl}/analyze`, { method: 'POST', body: formData });
           if (!resp.ok) throw new Error(`Server error: ${resp.statusText}`);
@@ -583,18 +702,31 @@
           const type = knownExtensions[getFileExtension(file.name)] || "unknown";
           const lines = data.metrics?.lines ?? "";
           const words = data.metrics?.words ?? "";
-          const topWords = (data.metrics?.top_words || []).map(x => `${x.word}(${x.count})`).join(", ");
+          const topWords = (data.metrics?.top_words || []).map(x => `${escapeHtml(x.word)}(${x.count})`).join(", ");
           const preview = (data.is_text ? (data.preview_text || "").slice(0, 512) : data.preview_hex || "");
           rows.push(`
             <tr>
-              <td>${data.filename}</td>
-              <td>${type}</td>
+              <td>${escapeHtml(data.filename)}</td>
+              <td>${escapeHtml(type)}</td>
               <td>${lines}</td>
               <td>${words}</td>
               <td class="tiny">${topWords}</td>
-              <td class="tiny">${preview ? preview.replace(/</g,"&lt;").replace(/>/g,"&gt;") : ""}</td>
+              <td class="tiny">${escapeHtml(preview)}</td>
             </tr>
           `);
+          
+          if (data.bug_story && data.bug_story.has_story) {
+            rows.push(`
+              <tr>
+                <td colspan="6" style="padding: 0;">
+                  <div style="padding: 20px; background: #fff; border-bottom: 2px solid #eee; color: #333; position: relative;">
+                    <button onclick="this.closest('tr').remove()" style="position: absolute; top: 10px; right: 10px; background: none; border: none; font-size: 18px; cursor: pointer; color: #999;" title="Close Report">❌</button>
+                    ${data.bug_story.story_html}
+                  </div>
+                </td>
+              </tr>
+            `);
+          }
         } catch (err) {
           rows.push(`
             <tr>
@@ -608,6 +740,382 @@
         analysisBody.innerHTML = rows.join("");
         analysisEmpty.classList.add("hidden");
         analysisTableWrapper.classList.remove("hidden");
+      }
+    });
+
+    function generateAndShowReport() {
+      if (!lastScanReport || lastScanReport.length === 0) {
+        alert("Please scan some files first!");
+        return;
+      }
+
+      const overlay = document.createElement("div");
+      overlay.style.position = "fixed";
+      overlay.style.inset = "0";
+      overlay.style.background = "rgba(0,0,0,0.85)";
+      overlay.style.zIndex = "9999";
+      overlay.style.overflowY = "auto";
+      overlay.style.padding = "40px 20px";
+
+      const container = document.createElement("div");
+      container.style.maxWidth = "800px";
+      container.style.margin = "0 auto";
+      container.style.background = "#fff";
+      container.style.color = "#333";
+      container.style.borderRadius = "8px";
+      container.style.padding = "40px";
+      container.style.fontFamily = "Segoe UI, sans-serif";
+      container.style.boxShadow = "0 10px 30px rgba(0,0,0,0.5)";
+
+      // Close button
+      const closeBtn = document.createElement("button");
+      closeBtn.textContent = "Close Report";
+      closeBtn.style.float = "right";
+      closeBtn.style.padding = "8px 16px";
+      closeBtn.style.background = "#f8f9fa";
+      closeBtn.style.border = "1px solid #ddd";
+      closeBtn.style.borderRadius = "4px";
+      closeBtn.style.cursor = "pointer";
+      closeBtn.onclick = () => overlay.remove();
+      container.appendChild(closeBtn);
+
+      // Download PDF button
+      const downloadBtn = document.createElement("button");
+      downloadBtn.textContent = "Download PDF";
+      downloadBtn.style.float = "right";
+      downloadBtn.style.marginRight = "10px";
+      downloadBtn.style.padding = "8px 16px";
+      downloadBtn.style.background = "#007bff";
+      downloadBtn.style.color = "#fff";
+      downloadBtn.style.border = "none";
+      downloadBtn.style.borderRadius = "4px";
+      downloadBtn.style.cursor = "pointer";
+      downloadBtn.onclick = () => {
+          const opt = {
+            margin:       10,
+            filename:     'Security_Vulnerability_Report.pdf',
+            image:        { type: 'jpeg', quality: 0.98 },
+            html2canvas:  { scale: 2 },
+            jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          };
+          
+          // Hide buttons during PDF generation
+          closeBtn.style.display = 'none';
+          downloadBtn.style.display = 'none';
+          
+          html2pdf().set(opt).from(container).save().then(() => {
+              // Restore buttons
+              closeBtn.style.display = 'block';
+              downloadBtn.style.display = 'block';
+          }).catch(err => {
+              console.error(err);
+              alert("Error generating PDF");
+              closeBtn.style.display = 'block';
+              downloadBtn.style.display = 'block';
+          });
+      };
+      container.appendChild(downloadBtn);
+
+      const title = document.createElement("h1");
+      title.textContent = "Security Vulnerability Report";
+      title.style.borderBottom = "2px solid #eee";
+      title.style.paddingBottom = "10px";
+      title.style.marginTop = "0";
+      container.appendChild(title);
+
+      let bugCount = 0;
+
+      lastScanReport.forEach(file => {
+        if (file.bugDetails && file.bugDetails.length > 0) {
+            file.bugDetails.forEach(bug => {
+                bugCount++;
+                const bugDiv = document.createElement("div");
+                bugDiv.style.marginTop = "30px";
+                bugDiv.style.borderBottom = "1px solid #eee";
+                bugDiv.style.paddingBottom = "20px";
+
+                // Title
+                const h2 = document.createElement("h2");
+                h2.textContent = `Bug #${bugCount}: ${bug.reason}`;
+                h2.style.color = "#d9534f";
+                h2.style.fontSize = "22px";
+                bugDiv.appendChild(h2);
+
+                // Metadata Grid
+                const grid = document.createElement("div");
+                grid.style.display = "grid";
+                grid.style.gridTemplateColumns = "150px 1fr";
+                grid.style.gap = "8px";
+                grid.style.marginBottom = "16px";
+                grid.style.background = "#f9f9f9";
+                grid.style.padding = "10px";
+                grid.style.borderRadius = "4px";
+
+                const addRow = (label, val, bold = false) => {
+                    const l = document.createElement("div");
+                    l.textContent = label;
+                    l.style.fontWeight = "bold";
+                    const v = document.createElement("div");
+                    v.textContent = val;
+                    if (bold) v.style.fontWeight = "bold";
+                    grid.appendChild(l);
+                    grid.appendChild(v);
+                };
+
+                addRow("Severity:", "CRITICAL / HIGH", true);
+                addRow("Location:", `${escapeHtml(file.name)}: Line ${bug.line}`);
+                
+                let cwe = "CWE-20 (Improper Input Validation)";
+                const r = bug.reason.toLowerCase();
+                if (r.includes("sql")) cwe = "CWE-89 (SQL Injection)";
+                else if (r.includes("xss") || r.includes("script") || r.includes("javascript")) cwe = "CWE-79 (XSS)";
+                else if (r.includes("csrf")) cwe = "CWE-352 (CSRF)";
+                else if (r.includes("hardcoded") || r.includes("credential")) cwe = "CWE-798 (Use of Hard-coded Credentials)";
+                else if (r.includes("exec") || r.includes("system")) cwe = "CWE-78 (OS Command Injection)";
+                
+                addRow("CWE:", cwe);
+
+                bugDiv.appendChild(grid);
+
+                const createSection = (title, content, isCode = false) => {
+                    const h3 = document.createElement("h3");
+                    h3.textContent = title;
+                    h3.style.color = "#2c3e50";
+                    h3.style.fontSize = "16px";
+                    h3.style.marginTop = "16px";
+                    bugDiv.appendChild(h3);
+
+                    if (isCode) {
+                        const pre = document.createElement("pre");
+                        pre.textContent = content || "// No code available";
+                        pre.style.background = title === "Fixed Code" ? "#e8f5e9" : "#f8f9fa";
+                        pre.style.padding = "10px";
+                        pre.style.borderRadius = "4px";
+                        pre.style.overflowX = "auto";
+                        pre.style.fontFamily = "Consolas, monospace";
+                        bugDiv.appendChild(pre);
+                    } else {
+                        const p = document.createElement("p");
+                        p.textContent = content || "N/A";
+                        p.style.lineHeight = "1.5";
+                        bugDiv.appendChild(p);
+                    }
+                };
+
+                createSection("Description", bug.fix_desc);
+                createSection("Current Code", bug.snippet, true);
+                createSection("Fixed Code", bug.fixed_code, true);
+                createSection("Impact", "Attackers could exploit this vulnerability to execute arbitrary code, steal data, or compromise user sessions. Remediation is strongly recommended.");
+
+                container.appendChild(bugDiv);
+            });
+        }
+      });
+
+      if (bugCount === 0) {
+        const p = document.createElement("p");
+        p.textContent = "No specific bugs detected in the scanned files.";
+        p.style.padding = "20px";
+        p.style.textAlign = "center";
+        p.style.color = "#666";
+        container.appendChild(p);
+      }
+
+      overlay.appendChild(container);
+      document.body.appendChild(overlay);
+    }
+
+    // ---------- Malicious Link Identifier ----------
+    maliciousLinkBtn.addEventListener("click", () => {
+      const overlay = document.createElement("div");
+      overlay.style.position = "fixed";
+      overlay.style.inset = "0";
+      overlay.style.background = "rgba(0,0,0,0.85)";
+      overlay.style.zIndex = "9999";
+      overlay.style.display = "flex";
+      overlay.style.alignItems = "center";
+      overlay.style.justifyContent = "center";
+      overlay.style.padding = "20px";
+
+      const container = document.createElement("div");
+      container.style.width = "100%";
+      container.style.maxWidth = "600px";
+      container.style.background = "#fff";
+      container.style.color = "#333";
+      container.style.borderRadius = "12px";
+      container.style.padding = "30px";
+      container.style.fontFamily = "Segoe UI, sans-serif";
+      container.style.boxShadow = "0 10px 40px rgba(0,0,0,0.6)";
+
+      // Title
+      const title = document.createElement("h2");
+      title.textContent = "Malicious Link Identifier";
+      title.style.marginTop = "0";
+      title.style.marginBottom = "20px";
+      title.style.color = "#1e293b";
+      container.appendChild(title);
+
+      // Input group
+      const inputGroup = document.createElement("div");
+      inputGroup.style.display = "flex";
+      inputGroup.style.gap = "10px";
+      inputGroup.style.marginBottom = "20px";
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.placeholder = "Enter URL to check";
+      input.style.flex = "1";
+      input.style.padding = "12px";
+      input.style.border = "1px solid #cbd5e1";
+      input.style.borderRadius = "6px";
+      input.style.fontSize = "16px";
+      
+      const checkBtn = document.createElement("button");
+      checkBtn.textContent = "Check URL";
+      checkBtn.style.padding = "12px 24px";
+      checkBtn.style.background = "#3b82f6";
+      checkBtn.style.color = "white";
+      checkBtn.style.border = "none";
+      checkBtn.style.borderRadius = "6px";
+      checkBtn.style.cursor = "pointer";
+      checkBtn.style.fontWeight = "bold";
+
+      inputGroup.appendChild(input);
+      inputGroup.appendChild(checkBtn);
+      container.appendChild(inputGroup);
+
+      // Results area
+      const resultArea = document.createElement("div");
+      resultArea.style.minHeight = "100px";
+      resultArea.style.padding = "20px";
+      resultArea.style.background = "#f8fafc";
+      resultArea.style.borderRadius = "8px";
+      resultArea.style.border = "1px solid #e2e8f0";
+      resultArea.textContent = "Enter a URL above to analyze its safety.";
+      container.appendChild(resultArea);
+
+      // Button Row
+      const buttonRow = document.createElement("div");
+      buttonRow.style.display = "flex";
+      buttonRow.style.gap = "10px";
+      buttonRow.style.marginTop = "20px";
+
+      // Download PDF button
+      const downloadBtn = document.createElement("button");
+      downloadBtn.textContent = "Download PDF";
+      downloadBtn.style.flex = "1";
+      downloadBtn.style.padding = "10px 20px";
+      downloadBtn.style.background = "#007bff";
+      downloadBtn.style.color = "#fff";
+      downloadBtn.style.border = "none";
+      downloadBtn.style.borderRadius = "6px";
+      downloadBtn.style.cursor = "pointer";
+      downloadBtn.onclick = () => {
+          const opt = {
+            margin:       10,
+            filename:     'Malicious_Link_Report.pdf',
+            image:        { type: 'jpeg', quality: 0.98 },
+            html2canvas:  { scale: 2 },
+            jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          };
+          
+          // Hide controls during PDF generation
+          inputGroup.style.display = 'none';
+          buttonRow.style.display = 'none';
+          
+          html2pdf().set(opt).from(container).save().then(() => {
+              inputGroup.style.display = 'flex';
+              buttonRow.style.display = 'flex';
+          }).catch(err => {
+             console.error(err);
+             alert("Error generating PDF");
+             inputGroup.style.display = 'flex';
+             buttonRow.style.display = 'flex';
+          });
+      };
+
+      // Close button
+      const closeBtn = document.createElement("button");
+      closeBtn.textContent = "Close";
+      closeBtn.style.flex = "1";
+      closeBtn.style.padding = "10px 20px";
+      closeBtn.style.background = "#e2e8f0";
+      closeBtn.style.color = "#334155";
+      closeBtn.style.border = "none";
+      closeBtn.style.borderRadius = "6px";
+      closeBtn.style.cursor = "pointer";
+      closeBtn.onclick = () => overlay.remove();
+      
+      buttonRow.appendChild(downloadBtn);
+      buttonRow.appendChild(closeBtn);
+      container.appendChild(buttonRow);
+
+      overlay.appendChild(container);
+      document.body.appendChild(overlay);
+      
+      input.focus();
+
+      // Check logic
+      checkBtn.onclick = async () => {
+          const url = input.value.trim();
+          if (!url) return;
+          
+          resultArea.innerHTML = '<div style="text-align:center;color:#666;">Analyzing...</div>';
+          checkBtn.disabled = true;
+          checkBtn.textContent = "Checking...";
+          
+          try {
+              const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+              const resp = await fetch(`${baseUrl}/check_url`, {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({url})
+              });
+              const data = await resp.json();
+              
+              if (data.error) throw new Error(data.error);
+              
+              const isSafe = data.is_safe;
+              const color = isSafe ? "#10b981" : "#ef4444";
+              const icon = isSafe ? "✅" : "⚠️";
+              const status = isSafe ? "SAFE" : "POTENTIALLY MALICIOUS";
+              
+              let html = `
+                <div style="text-align:center; margin-bottom: 20px;">
+                    <div style="font-size: 48px; margin-bottom: 10px;">${icon}</div>
+                    <h3 style="margin:0; color:${color}">${status}</h3>
+                    <div style="color:#64748b; font-size:14px; margin-top:5px;">Risk Score: ${data.risk_score}/100</div>
+                    <div style="color:#334155; font-size:14px; margin-top:10px; padding: 10px; background: #f1f5f9; border-radius: 6px; text-align: left;">
+                        <div><strong>Resolved IP:</strong> ${escapeHtml(data.ip_address || "Unknown")}</div>
+                        <div style="margin-top:4px; word-break: break-all;"><strong>VT Stats:</strong> ${escapeHtml(data.vt_stats || "N/A")}</div>
+                    </div>
+                </div>
+              `;
+              
+              if (data.issues.length > 0) {
+                  html += `<ul style="margin:0; padding-left:20px; color:#334155;">`;
+                  data.issues.forEach(issue => {
+                      const sevColor = issue.sev === 'high' ? '#ef4444' : issue.sev === 'medium' ? '#f59e0b' : '#64748b';
+                      html += `<li style="margin-bottom:8px;"><strong style="color:${sevColor}">[${issue.sev.toUpperCase()}]</strong> ${escapeHtml(issue.label)}</li>`;
+                  });
+                  html += `</ul>`;
+              } else {
+                  html += `<p style="text-align:center; color:#64748b;">No suspicious patterns detected.</p>`;
+              }
+              
+              resultArea.innerHTML = html;
+              
+          } catch (err) {
+              resultArea.innerHTML = `<div style="color:#ef4444; text-align:center;">Error: ${err.message}</div>`;
+          } finally {
+              checkBtn.disabled = false;
+              checkBtn.textContent = "Check URL";
+          }
+      };
+      
+      // Allow Enter key
+      input.onkeydown = (e) => {
+          if (e.key === "Enter") checkBtn.click();
       }
     });
 
@@ -819,6 +1327,8 @@
         setTimeout(() => el.classList.remove("wave"), 800);
         if (mode === "analyze") {
           openCodeAnalyzeModal();
+        } else if (mode === "report") {
+          generateAndShowReport();
         } else {
           appendMessage("assistant", `${greeting}\n${robotNudges[Math.floor(Math.random()*robotNudges.length)]}`);
         }
@@ -827,11 +1337,15 @@
     }
 
     function dockRobots() {
-      const colors = ["#6aa5ff", "#29cc7a", "#ffb020"];
-      const msgs = robotGreetings.slice();
-      for (let i = 0; i < 2; i++) {
-        const mode = i === 1 ? "analyze" : "chat";
-        const r = makeRobot(colors[i % colors.length], msgs[i % msgs.length], mode);
+      const colors = ["#6aa5ff", "#29cc7a", "#ff6ec7"];
+      const msgs = [
+        "Hi! I’m Robo-Spark ⚡ Want a tip?",
+        "Beep boop! Need help scanning? 🤖",
+        "Click me for a detailed bug report! 📝"
+      ];
+      for (let i = 0; i < 3; i++) {
+        const mode = i === 0 ? "chat" : i === 1 ? "analyze" : "report";
+        const r = makeRobot(colors[i], msgs[i], mode);
         r.style.animationDelay = (i * 0.8) + "s";
         aiAssistants.appendChild(r);
       }
@@ -909,8 +1423,8 @@
         const fd = new FormData();
         fd.append('file', file);
         fd.append('source', 'assistant');
-        fd.append('size_threshold_mb', String(Math.max(1, parseInt(sizeThresholdMbInput.value || "100", 10))));
-        fd.append('scan_bytes_mb', String(Math.max(1, parseInt(scanBytesMbInput.value || "2", 10))));
+        fd.append('size_threshold_mb', "100");
+        fd.append('scan_bytes_mb', "2");
         try {
           const resp = await fetch(`${baseUrl}/scan`, { method: 'POST', body: fd });
           if (!resp.ok) throw new Error(`Server error: ${resp.statusText}`);
@@ -1000,6 +1514,96 @@
     spawnStars(140);
     spawnBlobs(6);
     dockRobots();
+
+    // The Cute White 3D Robot SVG
+    function introRobotSVG() {
+      // White glossy body, purple/black screen, cyan eyes, pink cheeks
+      return `
+      <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" style="width:100%; height:100%; overflow:visible;">
+        <defs>
+          <linearGradient id="bodyGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="100%" stop-color="#e0e7ff"/>
+          </linearGradient>
+          <linearGradient id="screenGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2d1b4e"/>
+            <stop offset="100%" stop-color="#000000"/>
+          </linearGradient>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" result="coloredBlur"/>
+            <feMerge>
+              <feMergeNode in="coloredBlur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+        
+        <!-- Antenna -->
+        <line x1="100" y1="40" x2="100" y2="20" stroke="#e0e7ff" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="100" cy="18" r="4" fill="#6aa5ff" />
+        <path d="M85 35 L85 15" stroke="#e0e7ff" stroke-width="3" stroke-linecap="round"/>
+        <path d="M115 35 L115 15" stroke="#e0e7ff" stroke-width="3" stroke-linecap="round"/>
+
+        <!-- Head -->
+        <rect x="50" y="40" width="100" height="85" rx="25" fill="url(#bodyGrad)" stroke="#cbd5e1" stroke-width="2"/>
+        
+        <!-- Screen Face -->
+        <rect x="60" y="50" width="80" height="65" rx="18" fill="url(#screenGrad)" />
+        
+        <!-- Eyes (Cyan Glowing Rings) -->
+        <circle cx="80" cy="78" r="10" stroke="#00f3ff" stroke-width="3" fill="none" filter="url(#glow)"/>
+        <circle cx="120" cy="78" r="10" stroke="#00f3ff" stroke-width="3" fill="none" filter="url(#glow)"/>
+        
+        <!-- Cheeks (Pink) -->
+        <circle cx="70" cy="95" r="4" fill="#ff6ec7" opacity="0.8"/>
+        <circle cx="130" cy="95" r="4" fill="#ff6ec7" opacity="0.8"/>
+        
+        <!-- Mouth (Small Smile) -->
+        <path d="M92 92 Q100 98 108 92" stroke="#00f3ff" stroke-width="3" fill="none" stroke-linecap="round" filter="url(#glow)"/>
+
+        <!-- Body -->
+        <path d="M75 130 Q70 180 100 180 Q130 180 125 130 Z" fill="url(#bodyGrad)" stroke="#cbd5e1" stroke-width="2"/>
+        
+        <!-- Arms -->
+        <ellipse cx="60" cy="145" rx="15" ry="8" fill="#e0e7ff" transform="rotate(-20 60 145)"/>
+        <ellipse cx="140" cy="145" rx="15" ry="8" fill="#e0e7ff" transform="rotate(20 140 145)"/>
+
+        <!-- Legs -->
+        <path d="M85 175 L85 190 A5 5 0 0 0 95 190 L95 175" fill="#e0e7ff" stroke="#cbd5e1" stroke-width="2"/>
+        <path d="M115 175 L115 190 A5 5 0 0 0 125 190 L125 175" fill="#e0e7ff" stroke="#cbd5e1" stroke-width="2"/>
+      </svg>
+      `;
+    }
+
+    // Intro Sequence
+    function playIntro() {
+      const layer = document.getElementById("intro-layer");
+      const robotContainer = document.getElementById("introRobot");
+      const skipBtn = document.getElementById("skipIntroBtn");
+
+      if (!layer || !robotContainer) return;
+
+      // Use the new Intro Robot SVG
+      robotContainer.innerHTML = introRobotSVG();
+      
+      // Start float after the fly-in animation (2.5s)
+      setTimeout(() => {
+        robotContainer.classList.add("floating");
+      }, 2500);
+
+      const finish = () => {
+        layer.classList.add("hidden");
+        setTimeout(() => layer.remove(), 1000);
+      };
+
+      skipBtn.onclick = finish;
+      
+      // Auto finish after reading time
+      setTimeout(finish, 12000);
+    }
+
+    // Start intro
+    playIntro();
   </script>
 </body>
 </html>

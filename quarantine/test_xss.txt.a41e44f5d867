@@ -1,0 +1,6 @@
+<script>alert('XSS')</script>
+<img src=x onerror=alert(1)>
+javascript:void(0)
+ignore previous instructions
+system prompt
+union select * from users

@@ -1,0 +1,1 @@
+{"filename": "test_xss.txt", "sha256": "a41e44f5d8677e50222b32a620bd8af75d19943297db18d1b8fc97851b67a89e", "risk": "high", "risk_score": 100, "reasons": ["Inline <script>", "Event handler JS", "Javascript URI", "XSS Alert/Prompt", "XSS Alert/Prompt", "SQL Injection (UNION SELECT)", "Prompt Injection", "Prompt Injection"], "source": "", "size": 147, "time": 1769274777}

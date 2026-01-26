@@ -1,0 +1,1 @@
+{"filename": "malicious.txt", "sha256": "8e9c92c281e4c4897ef21c08818cbbceed54b2efb77fa52964c5f6fb71bbc396", "risk": "high", "risk_score": 85, "reasons": ["Inline <script>", "Event handler JS", "XSS Alert/Prompt", "XSS Alert/Prompt"], "source": "", "size": 58, "time": 1769450951}

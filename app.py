@@ -3,12 +3,40 @@ import hashlib
 import re
 import json
 import time
+import socket
+import base64
+import requests
+import html
 from collections import deque
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
+
+@app.after_request
+def add_security_headers(response):
+    # CSP: Allow self, unsafe-inline for scripts/styles (required for current frontend structure), 
+    # but block object-src and base-uri. 
+    # Note: 'unsafe-inline' weakens CSP but is necessary without refactoring frontend to remove inline handlers/styles.
+    # ideally we would move all inline JS to files and use nonces.
+    csp = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none';"
+    )
+    response.headers['Content-Security-Policy'] = csp
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    response.headers['X-XSS-Protection'] = '1; mode=block'
+    response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    return response
 
 SUSPICIOUS_PATTERNS = [
     {"pattern": "eval(", "desc": "Usage of eval() can be dangerous"},
@@ -21,8 +49,28 @@ SUSPICIOUS_PATTERNS = [
 ]
 
 PATTERN_RULES = [
-    {"label": "Inline <script>", "regex": r"<script[^>]*>", "sev": "medium", "weight": 15},
-    {"label": "Event handler JS", "regex": r"on(?:click|load|error|mouseover|submit)\s*=", "sev": "medium", "weight": 10},
+    # XSS Patterns
+    {"label": "Inline <script>", "regex": r"<script[^>]*>", "sev": "high", "weight": 20},
+    {"label": "Event handler JS", "regex": r"on(?:click|load|error|mouseover|submit|focus|blur|change|dblclick|keydown|keypress|keyup|mousedown|mousemove|mouseout|mouseup|resize|scroll|select|unload)\s*=", "sev": "high", "weight": 15},
+    {"label": "Javascript URI", "regex": r"javascript\s*:", "sev": "high", "weight": 20},
+    {"label": "VBScript URI", "regex": r"vbscript\s*:", "sev": "high", "weight": 20},
+    {"label": "XSS Alert/Prompt", "regex": r"\b(alert|prompt|confirm)\s*\(", "sev": "medium", "weight": 12},
+    {"label": "Iframe usage", "regex": r"<iframe[^>]*>", "sev": "medium", "weight": 15},
+    
+    # SQL Injection Patterns
+    {"label": "SQL Injection (UNION SELECT)", "regex": r"\bunion\s+select\b", "sev": "high", "weight": 25},
+    {"label": "SQL Injection (OR 1=1)", "regex": r"\bor\s+1\s*=\s*1\b", "sev": "high", "weight": 25},
+    {"label": "SQL Injection (DROP TABLE)", "regex": r"\bdrop\s+table\b", "sev": "high", "weight": 25},
+    {"label": "SQL Injection (INSERT INTO)", "regex": r"\binsert\s+into\b", "sev": "medium", "weight": 15},
+    {"label": "SQL Injection (UPDATE SET)", "regex": r"\bupdate\s+.*\s+set\b", "sev": "medium", "weight": 15},
+    {"label": "SQL Injection (DELETE FROM)", "regex": r"\bdelete\s+from\b", "sev": "high", "weight": 20},
+    {"label": "SQL Injection (Comment --)", "regex": r"--", "sev": "low", "weight": 5},
+    {"label": "SQL Injection (Comment /* */)", "regex": r"/\*.*\*/", "sev": "low", "weight": 5},
+    
+    # CSRF / Phishing Patterns
+    {"label": "External Form Action (Possible CSRF)", "regex": r"<form[^>]+action\s*=\s*['\"]https?://", "sev": "medium", "weight": 15},
+    
+    # Existing & Other Patterns
     {"label": "eval()", "regex": r"\beval\s*\(", "sev": "high", "weight": 18},
     {"label": "new Function()", "regex": r"new\s+Function\s*\(", "sev": "medium", "weight": 15},
     {"label": "document.write()", "regex": r"document\s*\.\s*write\s*\(", "sev": "medium", "weight": 10},
@@ -44,12 +92,65 @@ PATTERN_RULES = [
     {"label": "Java SQL concat", "regex": r"execute(?:Query|Update)\s*\(\s*\".*\"\s*\+", "sev": "medium", "weight": 18},
     {"label": "JS innerHTML assignment", "regex": r"\.innerHTML\s*=", "sev": "medium", "weight": 12},
     {"label": "Hardcoded credential keyword", "regex": r"\b(api[_-]?key|secret|password|token)\b\s*=\s*['\"][^'\"]+['\"]", "sev": "high", "weight": 24},
+    {"label": "Prompt Injection", "regex": r"ignore\s+previous\s+instructions|system\s+prompt", "sev": "high", "weight": 25},
 ]
 
 FIX_SUGGESTIONS = {
     "Inline <script>": {
-        "desc": "Avoid inline scripts and enforce a Content Security Policy.",
-        "fixed_code": "<script src=\"/static/app.js\"></script>"
+        "desc": "XSS Risk: Avoid inline scripts. Use external JS and implement Content Security Policy (CSP).",
+        "fixed_code": "<script src=\"/static/app.js\"></script>\n<!-- And enable CSP header: default-src 'self' -->"
+    },
+    "Event handler JS": {
+        "desc": "XSS Risk: Avoid inline event handlers. Use addEventListener in external JS.",
+        "fixed_code": "document.getElementById('btn').addEventListener('click', handler);"
+    },
+    "Javascript URI": {
+        "desc": "XSS Risk: Avoid javascript: URIs. Use event listeners.",
+        "fixed_code": "<a href=\"#\" id=\"link\">Click me</a>\n// JS: document.getElementById('link').addEventListener..."
+    },
+    "VBScript URI": {
+        "desc": "XSS Risk: Avoid vbscript: URIs. Deprecated and unsafe.",
+        "fixed_code": "// Remove VBScript usage"
+    },
+    "XSS Alert/Prompt": {
+        "desc": "Potential XSS payload or intrusive prompt. Remove if not intended.",
+        "fixed_code": "// Remove alert/prompt calls in production"
+    },
+    "Iframe usage": {
+        "desc": "Risk of clickjacking or loading malicious content. Use sandbox attribute.",
+        "fixed_code": "<iframe sandbox=\"allow-scripts\" src=\"...\"></iframe>"
+    },
+    "SQL Injection (UNION SELECT)": {
+        "desc": "SQL Injection: Use parameterized queries/prepared statements.",
+        "fixed_code": "cursor.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,))"
+    },
+    "SQL Injection (OR 1=1)": {
+        "desc": "SQL Injection: Use parameterized queries/prepared statements.",
+        "fixed_code": "cursor.execute(\"SELECT * FROM users WHERE name = ?\", (name,))"
+    },
+    "SQL Injection (DROP TABLE)": {
+        "desc": "SQL Injection/Destructive: Validate input and use least-privilege DB accounts.",
+        "fixed_code": "// Ensure DB user cannot drop tables"
+    },
+    "SQL Injection (INSERT INTO)": {
+        "desc": "SQL Injection: Use parameterized queries.",
+        "fixed_code": "cursor.execute(\"INSERT INTO table (col) VALUES (?)\", (val,))"
+    },
+    "SQL Injection (UPDATE SET)": {
+        "desc": "SQL Injection: Use parameterized queries.",
+        "fixed_code": "cursor.execute(\"UPDATE table SET col = ?\", (val,))"
+    },
+    "SQL Injection (DELETE FROM)": {
+        "desc": "SQL Injection: Use parameterized queries.",
+        "fixed_code": "cursor.execute(\"DELETE FROM table WHERE id = ?\", (id,))"
+    },
+    "External Form Action (Possible CSRF)": {
+        "desc": "CSRF Risk: Ensure forms post to trusted domains. Use CSRF tokens.",
+        "fixed_code": "<form action=\"/local-endpoint\" method=\"POST\">\n<input type=\"hidden\" name=\"csrf_token\" value=\"{{ csrf_token() }}\">"
+    },
+    "Prompt Injection": {
+        "desc": "AI Safety: Detect and block prompt injection attempts.",
+        "fixed_code": "# Validate and sanitize user input before sending to LLM"
     },
     "eval()": {
         "desc": "Do not use eval. Parse or explicitly map functions.",
@@ -101,11 +202,135 @@ SECURITY_CFG = {
     "allowed_exts": {"py","js","jsx","ts","tsx","java","c","h","cpp","html","htm","css","json","md","txt"},
     "blocked_exts": {"exe","dll","sys","bat","cmd","ps1","msi","apk","dmg","pkg","app"},
     "archive_exts": {"zip","7z","rar","tar","gz","tgz","bz2"},
+    # Extensions that should NOT be scanned for code patterns (prevent false positives in binary/doc formats)
+    "non_code_exts": {"pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "jpg", "jpeg", "png", "gif", "bmp", "tiff", "odt", "ods", "odp"},
     "rate_window_sec": 60,
     "rate_max": 90,
 }
 QUARANTINE_DIR = os.path.join(os.path.dirname(__file__), "quarantine")
 RATE_STORE = {}
+
+VT_API_KEY = '350373a564c31a904ce25f2e5911e36e15afe02d15fb94497bc89b2ccb61060a'
+
+@app.route('/check_url', methods=['POST'])
+def check_url():
+    data = request.get_json()
+    url_to_check = data.get('url', '')
+    if not url_to_check:
+        return jsonify({"error": "Please enter a URL."}), 400
+
+    issues = []
+    risk_score = 0
+    is_safe = True
+    
+    # 0. Basic Heuristics (Integrated from previous version)
+    suspicious_tlds = ['.xyz', '.top', '.club', '.info', '.cn', '.ru', '.tk', '.gq', '.ml', '.work', '.click']
+    ip_regex = r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}'
+    phishing_keywords = ['login', 'verify', 'update', 'secure', 'account', 'banking', 'paypal', 'apple-id', 'microsoft-verify']
+    
+    from urllib.parse import urlparse
+    try:
+        target_url = url_to_check
+        if not target_url.startswith(('http://', 'https://')):
+            target_url = 'http://' + target_url
+            
+        parsed = urlparse(target_url)
+        domain = parsed.netloc.split(':')[0] # remove port
+        
+        if re.match(ip_regex, domain):
+            issues.append({"label": "IP address used as domain", "sev": "high"})
+            risk_score += 40
+            
+        if any(domain.endswith(tld) for tld in suspicious_tlds):
+            issues.append({"label": "Suspicious TLD detected", "sev": "medium"})
+            risk_score += 20
+            
+        if len(domain) > 60:
+             issues.append({"label": "Unusually long domain name", "sev": "medium"})
+             risk_score += 15
+             
+        if '@' in target_url:
+             issues.append({"label": "Authentication credentials in URL", "sev": "high"})
+             risk_score += 30
+             
+        lower_url = target_url.lower()
+        for keyword in phishing_keywords:
+            if keyword in lower_url and keyword + '.com' not in domain: 
+                 issues.append({"label": f"Suspicious keyword '{keyword}' detected", "sev": "medium"})
+                 risk_score += 15
+                 
+    except Exception as e:
+        issues.append({"label": f"Heuristic check failed: {str(e)}", "sev": "low"})
+
+    # 1. HTTP vs HTTPS check
+    if url_to_check.startswith("http://"):
+        issues.append({"label": "Protocol is HTTP (Unencrypted)", "sev": "high"})
+        risk_score += 50
+        is_safe = False
+    elif url_to_check.startswith("https://"):
+        issues.append({"label": "Protocol is HTTPS (Encrypted)", "sev": "low"})
+    
+    # 2. IP Resolution
+    ip_address = "Unknown"
+    try:
+        domain = url_to_check.split("//")[-1].split("/")[0]
+        ip_address = socket.gethostbyname(domain)
+        issues.append({"label": f"Resolved IP: {ip_address}", "sev": "low"})
+    except Exception as e:
+        issues.append({"label": f"DNS Resolution failed: {str(e)}", "sev": "medium"})
+
+    # 3. VirusTotal Check
+    vt_stats = "No analysis available"
+    try:
+        # Base64 encode the URL and remove any padding (=)
+        encoded_url = base64.urlsafe_b64encode(url_to_check.encode()).decode().strip("=")
+        vt_url = f'https://www.virustotal.com/api/v3/urls/{encoded_url}'
+        
+        headers = {
+            'x-apikey': VT_API_KEY
+        }
+        
+        response = requests.get(vt_url, headers=headers)
+        
+        if response.status_code == 200:
+            json_data = response.json()
+            if 'data' in json_data:
+                stats = json_data['data'].get('attributes', {}).get('last_analysis_stats', {})
+                vt_stats = str(stats)
+                
+                malicious = stats.get('malicious', 0)
+                suspicious = stats.get('suspicious', 0)
+                
+                if malicious > 0:
+                    issues.append({"label": f"VirusTotal: {malicious} vendors flagged as malicious", "sev": "high"})
+                    risk_score += 50
+                    is_safe = False
+                if suspicious > 0:
+                    issues.append({"label": f"VirusTotal: {suspicious} vendors flagged as suspicious", "sev": "medium"})
+                    risk_score += 20
+                    is_safe = False
+                
+                # Add formatted stats to issues for visibility
+                issues.append({"label": f"VT Stats: {malicious} malicious, {suspicious} suspicious", "sev": "low" if malicious==0 else "high"})
+            else:
+                issues.append({"label": "VirusTotal: No scan data found", "sev": "medium"})
+        else:
+            # Don't fail the whole check if VT fails, just log it
+            issues.append({"label": f"VirusTotal API Error: {response.status_code}", "sev": "medium"})
+            
+    except Exception as e:
+        issues.append({"label": f"VirusTotal Check Failed: {str(e)}", "sev": "medium"})
+
+    risk_score = min(100, risk_score)
+    is_safe = risk_score < 50 # Update safety threshold based on combined score
+    
+    return jsonify({
+        "is_safe": is_safe,
+        "risk_score": risk_score,
+        "issues": issues,
+        "ip_address": ip_address,
+        "vt_stats": vt_stats
+    })
 
 def _client_ip():
     return request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote_addr or "unknown"
@@ -146,49 +371,194 @@ def quarantine_file(filename: str, content: bytes, meta: dict) -> str:
         return ""
 
 
-def compute_risk(size_bytes, issues, is_text):
+def compute_risk(size_bytes, issues, is_text, source_text=""):
     size_mb = size_bytes / (1024 * 1024) if size_bytes else 0.0
-    num_issues = len(issues)
-    has_high = any(i.get("sev") == "high" for i in issues)
-
-    votes = []
-
-    if size_mb > 200 or has_high:
-        votes.append(2)
-    elif size_mb > 50 or num_issues >= 3:
-        votes.append(1)
+    
+    # User specified criteria for High Risk / Bug:
+    # 1. Very long file
+    # 2. Improper file saving / Improper location
+    # 3. Malicious content inside the file
+    
+    # Factor 1: Malicious Content
+    # We use a Random Forest inspired voting system
+    
+    high_sev_issues = [i for i in issues if i.get("sev") == "high"]
+    med_sev_issues = [i for i in issues if i.get("sev") == "medium"]
+    
+    has_malicious_content = len(high_sev_issues) > 0
+    has_suspicious_content = len(med_sev_issues) > 0
+    
+    # Factor 2: Very Long File
+    # Defining "Very Long" as > 50MB (Adjustable)
+    is_very_long = size_mb > 50
+    
+    # Factor 3: Improper Location / Saving
+    # inferred from source_text or if the file path suggests temp/hidden locations
+    is_improper_location = False
+    if source_text:
+        src_lower = source_text.lower()
+        if any(x in src_lower for x in ["temp", "tmp", "cache", "recycle", "trash", "unknown"]):
+            is_improper_location = True
+            
+    # --- Random Forest Simulation (Ensemble of Decision Trees) ---
+    
+    # Tree 1: Content Severity Focus
+    tree1_score = 0
+    if has_malicious_content:
+        tree1_score = 100
+    elif has_suspicious_content and len(med_sev_issues) >= 3:
+        tree1_score = 60
+    elif has_suspicious_content:
+        tree1_score = 30
     else:
-        votes.append(0)
-
-    if (not is_text and size_mb > 10) or num_issues >= 5:
-        votes.append(2)
-    elif (not is_text and size_mb > 1) or num_issues >= 2:
-        votes.append(1)
+        tree1_score = 0
+        
+    # Tree 2: Environmental/Physical Attributes (Size & Location)
+    tree2_score = 0
+    if is_very_long and is_improper_location:
+        tree2_score = 90
+    elif is_very_long:
+        tree2_score = 50
+    elif is_improper_location:
+        tree2_score = 40
     else:
-        votes.append(0)
-
-    if num_issues == 0 and size_mb < 1:
-        votes.append(0)
-    elif num_issues <= 2:
-        votes.append(1)
+        tree2_score = 0
+        
+    # Tree 3: Combination / Interaction
+    tree3_score = 0
+    if has_malicious_content and (is_very_long or is_improper_location):
+        tree3_score = 100
+    elif has_suspicious_content and is_improper_location:
+        tree3_score = 70
     else:
-        votes.append(2)
-
-    forest_score = int((sum(votes) / (2 * len(votes))) * 100)
-
-    sev_weights = {"low": 10, "medium": 25, "high": 45}
-    base_score = sum(sev_weights.get(i.get("sev", "low"), 10) for i in issues)
-
-    combined = max(0, min(100, base_score + forest_score))
-
-    if combined >= 70:
+        tree3_score = tree1_score * 0.5 # Fallback to content score
+        
+    # Aggregation (Weighted Average)
+    # Content is king (60%), Environment is secondary (40%)
+    final_score = (tree1_score * 0.6) + (tree2_score * 0.2) + (tree3_score * 0.2)
+    
+    # Final Classification Rules
+    # "it should say buh and high only if it is very long file improper file saving ,improper loction,the content inside the file is malicious"
+    
+    level = "low"
+    
+    # Strict High/Bug Criteria
+    if has_malicious_content:
         level = "high"
-    elif combined >= 40:
+        final_score = max(final_score, 85)
+    elif is_very_long and is_improper_location:
+        level = "high"
+        final_score = max(final_score, 75)
+    elif is_very_long or is_improper_location:
+        # User said "other than it should tell low and medium"
         level = "medium"
+        final_score = max(final_score, 50)
+    elif has_suspicious_content:
+        level = "medium" 
+        final_score = max(final_score, 45)
     else:
         level = "low"
+        final_score = min(final_score, 25)
+        
+    return int(final_score), level
 
-    return combined, level
+
+def detect_issues(content, filename, source_text=""):
+    issues = []
+    bug_reasons = []
+    bug_details = []
+    text_content = ""
+    is_text = False
+
+    try:
+        text_content = content.decode('utf-8', errors='ignore')
+        is_text = True
+    except Exception:
+        text_content = ""
+        is_text = False
+
+    fname_base = os.path.basename(filename or "")
+    ext_match = re.search(r"\.([A-Za-z0-9]+)$", fname_base)
+    ext = ext_match.group(1).lower() if ext_match else ""
+    
+    # Explicitly disable text scanning for non-code formats (PDF, Word, Images, etc.)
+    if ext in SECURITY_CFG["non_code_exts"]:
+        is_text = False
+        
+    if ext in SECURITY_CFG["blocked_exts"]:
+        issues.append({"label": "Blocked executable type", "sev": "high"})
+        bug_reasons.append("Blocked executable type")
+        is_text = False
+    if ext in SECURITY_CFG["archive_exts"]:
+        issues.append({"label": "Archive file not allowed", "sev": "high"})
+        bug_reasons.append("Archive file not allowed")
+        is_text = False
+    if ext and ext not in SECURITY_CFG["allowed_exts"] and ext not in SECURITY_CFG["blocked_exts"] and ext not in SECURITY_CFG["archive_exts"] and ext not in SECURITY_CFG["non_code_exts"]:
+        issues.append({"label": "Unknown extension type", "sev": "medium"})
+
+    if is_text:
+        for rule in PATTERN_RULES:
+            try:
+                for m in re.finditer(rule["regex"], text_content, flags=re.I):
+                    line_no = text_content[:m.start()].count("\n") + 1
+                    snippet = text_content[max(0, m.start()-40): m.end()+40]
+                    issues.append({"label": rule["label"], "sev": rule["sev"]})
+                    bug_reasons.append(rule["label"])
+                    fix = FIX_SUGGESTIONS.get(rule["label"], {})
+                    bug_details.append({
+                        "reason": rule["label"],
+                        "line": line_no,
+                        "snippet": snippet,
+                        "fix_desc": fix.get("desc"),
+                        "fixed_code": fix.get("fixed_code")
+                    })
+            except re.error:
+                pass
+
+        lower_content = text_content.lower()
+        if "error" in lower_content or "exception" in lower_content:
+            issues.append({"label": "Contains 'error' or 'exception' keywords", "sev": "low"})
+
+        if filename.endswith('.py'):
+            import ast
+            try:
+                ast.parse(text_content)
+            except SyntaxError as e:
+                issues.append({"label": f"Python Syntax Error: {str(e)}", "sev": "high"})
+                bug_reasons.append("Python syntax error")
+                
+                lineno = getattr(e, "lineno", 0)
+                snippet_line = ""
+                if lineno > 0:
+                    lines = text_content.splitlines()
+                    if 0 <= lineno - 1 < len(lines):
+                        snippet_line = lines[lineno - 1]
+                        
+                bug_details.append({
+                    "reason": f"Syntax Error: {e.msg}", 
+                    "line": lineno, 
+                    "snippet": snippet_line.strip(),
+                    "fix_desc": "The code contains a syntax error. Check for missing colons, parentheses, or indentation issues.",
+                    "fixed_code": f"# Correct the syntax on line {lineno}.\n# Error: {e.msg}\n# {snippet_line.strip()}"
+                })
+
+    if not source_text or "unknown" in source_text or "not sure" in source_text:
+        issues.append({"label": "Unknown source", "sev": "low"})
+    elif any(k in source_text for k in ["email","attachment","usb","torrent","download"]):
+        issues.append({"label": "Potentially unsafe source", "sev": "medium"})
+
+    if len(fname_base) > 120:
+        issues.append({"label": "Filename is very long", "sev": "low"})
+        bug_reasons.append("Filename length suspicious")
+    if fname_base.strip() != fname_base:
+        issues.append({"label": "Filename has leading/trailing spaces", "sev": "low"})
+    if re.search(r"\.(?:txt|pdf|docx|jpg|png)\.(?:exe|bat|cmd|ps1)$", fname_base, flags=re.I):
+        issues.append({"label": "Double extension disguising executable", "sev": "high"})
+        bug_reasons.append("Double extension disguising executable")
+    if re.search(r"[<>:\"/\\|?*\x00-\x1f]", fname_base):
+        issues.append({"label": "Filename contains invalid/suspicious characters", "sev": "medium"})
+
+    return issues, bug_reasons, bug_details, is_text, text_content, ext
 
 
 @app.route('/')
@@ -221,65 +591,11 @@ def scan_file():
 
         content = file.read()
         size = len(content)
-        issues = []
-        bug_reasons = []
-        bug_details = []
-
         sha256 = hashlib.sha256(content).hexdigest()
 
-        try:
-            text_content = content.decode('utf-8', errors='ignore')
-            is_text = True
-        except Exception:
-            text_content = ""
-            is_text = False
-
-        fname = file.filename or ""
-        fname_base = os.path.basename(fname)
-        ext_match = re.search(r"\.([A-Za-z0-9]+)$", fname_base)
-        ext = ext_match.group(1).lower() if ext_match else ""
-        if ext in SECURITY_CFG["blocked_exts"]:
-            issues.append({"label": "Blocked executable type", "sev": "high"})
-            bug_reasons.append("Blocked executable type")
-            is_text = False
-        if ext in SECURITY_CFG["archive_exts"]:
-            issues.append({"label": "Archive file not allowed", "sev": "high"})
-            bug_reasons.append("Archive file not allowed")
-            is_text = False
-        if ext and ext not in SECURITY_CFG["allowed_exts"] and ext not in SECURITY_CFG["blocked_exts"] and ext not in SECURITY_CFG["archive_exts"]:
-            issues.append({"label": "Unknown extension type", "sev": "medium"})
-
-        if is_text:
-            for rule in PATTERN_RULES:
-                try:
-                    for m in re.finditer(rule["regex"], text_content, flags=re.I):
-                        line_no = text_content[:m.start()].count("\n") + 1
-                        snippet = text_content[max(0, m.start()-40): m.end()+40]
-                        issues.append({"label": rule["label"], "sev": rule["sev"]})
-                        bug_reasons.append(rule["label"])
-                        fix = FIX_SUGGESTIONS.get(rule["label"], {})
-                        bug_details.append({
-                            "reason": rule["label"],
-                            "line": line_no,
-                            "snippet": snippet,
-                            "fix_desc": fix.get("desc"),
-                            "fixed_code": fix.get("fixed_code")
-                        })
-                except re.error:
-                    pass
-
-            lower_content = text_content.lower()
-            if "error" in lower_content or "exception" in lower_content:
-                issues.append({"label": "Contains 'error' or 'exception' keywords", "sev": "low"})
-
-            if file.filename.endswith('.py'):
-                import ast
-                try:
-                    ast.parse(text_content)
-                except SyntaxError as e:
-                    issues.append({"label": f"Python Syntax Error: {str(e)}", "sev": "high"})
-                    bug_reasons.append("Python syntax error")
-                    bug_details.append({"reason": "Python syntax error", "line": getattr(e, "lineno", None), "snippet": ""})
+        # Call the refactored detection function
+        issues, bug_reasons, bug_details, is_text, text_content, ext = detect_issues(content, file.filename, source_text)
+        fname_base = os.path.basename(file.filename or "")
 
         size_mb = size / (1024 * 1024)
         if size_threshold_mb and size_mb > size_threshold_mb:
@@ -288,23 +604,7 @@ def scan_file():
         elif size_threshold_mb and size_mb > size_threshold_mb * 0.5:
             issues.append({"label": "Moderately large file", "sev": "medium"})
 
-        if not source_text or "unknown" in source_text or "not sure" in source_text:
-            issues.append({"label": "Unknown source", "sev": "medium"})
-        elif any(k in source_text for k in ["email","attachment","usb","torrent","download"]):
-            issues.append({"label": "Potentially unsafe source", "sev": "medium"})
-
-        if len(fname_base) > 120:
-            issues.append({"label": "Filename is very long", "sev": "medium"})
-            bug_reasons.append("Filename length suspicious")
-        if fname_base.strip() != fname_base:
-            issues.append({"label": "Filename has leading/trailing spaces", "sev": "low"})
-        if re.search(r"\.(?:txt|pdf|docx|jpg|png)\.(?:exe|bat|cmd|ps1)$", fname_base, flags=re.I):
-            issues.append({"label": "Double extension disguising executable", "sev": "high"})
-            bug_reasons.append("Double extension disguising executable")
-        if re.search(r"[<>:\"/\\|?*\x00-\x1f]", fname_base):
-            issues.append({"label": "Filename contains invalid/suspicious characters", "sev": "medium"})
-
-        risk_score, risk_level = compute_risk(size, issues, is_text)
+        risk_score, risk_level = compute_risk(size, issues, is_text, source_text)
 
         block_recommended = False
         block_reason = ""
@@ -334,7 +634,8 @@ def scan_file():
             risk_score = max(risk_score, 90)
             risk_level = "high"
 
-        is_bug = bool(bug_reasons or risk_level == "high")
+        # Refined Bug Logic: Only mark as bug if High Risk (Malicious, Very Long+Improper, etc.) or Blocked
+        is_bug = (risk_level == "high" or block_recommended)
         bug_summary = ""
         if is_bug:
             uniq = []
@@ -342,6 +643,11 @@ def scan_file():
                 if r not in uniq:
                     uniq.append(r)
             bug_summary = "Bug file detected due to: " + ", ".join(uniq)
+        else:
+            # If not a bug, do not return bug details to avoid confusion in report
+            # UNLESS it is an explicit assistant request (snippet analysis)
+            if source_text != 'assistant':
+                bug_details = []
 
         if block_recommended or risk_level == "high":
             meta = {
@@ -388,6 +694,75 @@ def _ext(name: str) -> str:
     return name[idx + 1 :].lower()
 
 
+def generate_bug_story(filename, issues, metrics):
+    story_sections = []
+    
+    # 1. Overview
+    if not issues:
+        return {"has_story": False, "story_html": "<p>No significant bugs or security issues were detected in this file. The code appears clean based on our scan patterns.</p>"}
+
+    fname_display = html.escape(os.path.basename(filename))
+    story_sections.append(f"<h3>Deep Analysis for {fname_display}</h3>")
+    story_sections.append(f"<p class='story-intro'>I've analyzed <strong>{fname_display}</strong> and found {len(issues)} potential issues. Here is the breakdown from a senior developer's perspective.</p>")
+
+    # Group issues by label to avoid repetition
+    grouped_issues = {}
+    for i in issues:
+        lbl = i['label']
+        if lbl not in grouped_issues:
+            grouped_issues[lbl] = []
+        grouped_issues[lbl].append(i)
+
+    for label, items in grouped_issues.items():
+        # Heuristic for "Story" based on label keywords
+        root_cause = ""
+        evolution = ""
+        pattern_id = ""
+        prevention = ""
+        
+        if "SQL Injection" in label:
+            root_cause = "The code constructs SQL queries by concatenating strings with user input. This allows an attacker to manipulate the query structure."
+            evolution = "<strong>Evolution:</strong> This pattern often appears in early prototypes where developers prioritize speed over security. It likely started as a simple `SELECT * FROM users WHERE name = '` + name + `'`. As the app grew, this insecure pattern was copy-pasted across the codebase."
+            pattern_id = "<strong>Pattern:</strong> Dynamic SQL Generation (CWE-89)"
+            prevention = "<strong>Prevention:</strong> Switch to <em>Parameterized Queries</em> or use an ORM (like SQLAlchemy or Django ORM) that handles escaping automatically."
+            
+        elif "XSS" in label or "<script>" in label or "event handler" in label.lower():
+            root_cause = "The application includes untrusted data in a web page without proper validation or escaping."
+            evolution = "<strong>Evolution:</strong> Initially, this might have been intended to render rich text or user-provided HTML. Over time, lack of strict output encoding policies allowed this vulnerability to persist."
+            pattern_id = "<strong>Pattern:</strong> Cross-Site Scripting (XSS) (CWE-79)"
+            prevention = "<strong>Prevention:</strong> Use context-sensitive output encoding (e.g., Jinja2 autoescape) and implement a Content Security Policy (CSP)."
+
+        elif "Hardcoded" in label or "credential" in label.lower() or "secret" in label.lower():
+            root_cause = "Sensitive credentials (API keys, passwords, secrets) are embedded directly in the source code."
+            evolution = "<strong>Evolution:</strong> A developer likely hardcoded this for a quick local test or debugging session (`git commit -m 'quick fix'`) and forgot to remove it before pushing to the repository."
+            pattern_id = "<strong>Pattern:</strong> Hardcoded Credentials (CWE-798)"
+            prevention = "<strong>Prevention:</strong> Move all secrets to environment variables (`.env` files) and use a secrets manager. Rotate this key immediately as it is now compromised."
+
+        elif "eval" in label.lower() or "exec" in label.lower():
+            root_cause = "The code executes dynamic code provided by input, which is extremely dangerous."
+            evolution = "<strong>Evolution:</strong> Used perhaps for a dynamic configuration feature or a 'clever' hack to parse complex data. It is a classic 'Remote Code Execution' vector."
+            pattern_id = "<strong>Pattern:</strong> Code Injection / Unsafe Reflection (CWE-94)"
+            prevention = "<strong>Prevention:</strong> Remove `eval()`. Use safer parsing libraries (e.g., `json.loads`) or refactor the logic to avoid dynamic execution."
+
+        else:
+            # Generic fallback for other issues
+            root_cause = f"The code triggers a warning for '{html.escape(label)}'. This typically indicates a violation of best practices or a potential stability risk."
+            evolution = "<strong>Evolution:</strong> Technical debt often accumulates when code quality checks are not enforced in the CI/CD pipeline."
+            pattern_id = "<strong>Pattern:</strong> Code Smell / Potential Vulnerability"
+            prevention = "<strong>Prevention:</strong> Review the specific line and refactor according to standard language guidelines."
+
+        # Build the section
+        story_sections.append(f"<div class='story-block'>")
+        story_sections.append(f"<h4>Issue: {html.escape(label)}</h4>")
+        story_sections.append(f"<p><strong>Root Cause:</strong> {root_cause}</p>")
+        story_sections.append(f"<p>{evolution}</p>")
+        story_sections.append(f"<p>{pattern_id}</p>")
+        story_sections.append(f"<p class='prevention'>{prevention}</p>")
+        story_sections.append(f"</div>")
+
+    
+    return {"has_story": True, "story_html": "\n".join(story_sections)}
+
 @app.route('/analyze', methods=['POST'])
 def analyze_file():
     ip = _client_ip()
@@ -402,30 +777,29 @@ def analyze_file():
         data = f.read()
         size = len(data)
         sha256 = hashlib.sha256(data).hexdigest()
-        ext = _ext(f.filename)
-        is_text = False
-        text = ""
-        try:
-            limit_mb = float(request.form.get('limit_mb', '0') or '0')
-        except Exception:
-            limit_mb = 0.0
-        limit_bytes = int(limit_mb * 1024 * 1024) if limit_mb and limit_mb > 0 else None
-        try:
-            text = data.decode("utf-8", errors="ignore")
-            is_text = True if text else False
-        except Exception:
-            is_text = False
+        
+        # Run detection
+        issues, bug_reasons, bug_details, is_text, text_content, ext = detect_issues(data, f.filename)
+
         metrics = {}
         preview_text = ""
         preview_hex = ""
+        
         if is_text:
+            try:
+                limit_mb = float(request.form.get('limit_mb', '0') or '0')
+            except:
+                limit_mb = 0.0
+            limit_bytes = int(limit_mb * 1024 * 1024) if limit_mb and limit_mb > 0 else None
+            
             if limit_bytes:
-                preview_text = text[:limit_bytes]
+                preview_text = text_content[:limit_bytes]
             else:
-                preview_text = text[:8192]
-            lines = text.count("\n") + (1 if text else 0)
-            chars = len(text)
-            words = re.findall(r"\b\w+\b", text.lower())
+                preview_text = text_content[:8192]
+                
+            lines = text_content.count("\n") + (1 if text_content else 0)
+            chars = len(text_content)
+            words = re.findall(r"\b\w+\b", text_content.lower())
             stop = {"the","and","or","a","an","to","of","in","on","for","with","is","it","this","that"}
             freq = {}
             for w in words:
@@ -437,15 +811,17 @@ def analyze_file():
             metrics["chars"] = chars
             metrics["words"] = len(words)
             metrics["top_words"] = [{"word": w, "count": c} for w, c in top_words]
+            
+            # ... existing metric logic for html/json/py/js ...
             if ext in ("html","htm"):
-                tags = re.findall(r"<([a-zA-Z0-9]+)", text)
+                tags = re.findall(r"<([a-zA-Z0-9]+)", text_content)
                 tag_freq = {}
                 for t in tags:
                     tag_freq[t.lower()] = tag_freq.get(t.lower(), 0) + 1
                 metrics["html_tags"] = sorted([[k,v] for k,v in tag_freq.items()], key=lambda x: x[1], reverse=True)[:12]
             elif ext == "json":
                 try:
-                    obj = json.loads(text)
+                    obj = json.loads(text_content)
                     if isinstance(obj, dict):
                         keys = list(obj.keys())[:20]
                         metrics["json_keys"] = keys
@@ -458,17 +834,21 @@ def analyze_file():
                 except Exception:
                     metrics["json_parse_error"] = True
             elif ext == "py":
-                defs = len(re.findall(r"^\s*def\s+\w+\(", text, flags=re.M))
-                imports = len(re.findall(r"^\s*import\s+\w+|^\s*from\s+\w+\s+import", text, flags=re.M))
+                defs = len(re.findall(r"^\s*def\s+\w+\(", text_content, flags=re.M))
+                imports = len(re.findall(r"^\s*import\s+\w+|^\s*from\s+\w+\s+import", text_content, flags=re.M))
                 metrics["python_defs"] = defs
                 metrics["python_imports"] = imports
             elif ext in ("js","jsx","ts","tsx"):
-                funcs = len(re.findall(r"\bfunction\b|\)\s*=>", text))
-                imports = len(re.findall(r"\bimport\s", text))
+                funcs = len(re.findall(r"\bfunction\b|\)\s*=>", text_content))
+                imports = len(re.findall(r"\bimport\s", text_content))
                 metrics["js_functions"] = funcs
                 metrics["js_imports"] = imports
         else:
             preview_hex = " ".join("{:02x}".format(b) for b in data[:64])
+
+        # Generate Senior Dev Story
+        story_data = generate_bug_story(f.filename, issues, metrics)
+
         return jsonify({
             "filename": f.filename,
             "size": size,
@@ -477,7 +857,8 @@ def analyze_file():
             "is_text": is_text,
             "preview_text": preview_text,
             "preview_hex": preview_hex,
-            "metrics": metrics
+            "metrics": metrics,
+            "bug_story": story_data
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500

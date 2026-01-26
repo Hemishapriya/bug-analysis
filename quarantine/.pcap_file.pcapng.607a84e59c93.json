@@ -1,0 +1,1 @@
+{"filename": ".pcap file.pcapng", "sha256": "607a84e59c9309c3bff3de9544addac4e52a5c5e52775105d0d1c1e3c6f82185", "risk": "high", "risk_score": 100, "reasons": ["SQL Injection (Comment --)"], "source": "", "size": 68484, "time": 1769445493}
