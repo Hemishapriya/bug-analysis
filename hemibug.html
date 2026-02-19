@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <style>
     :root { --bg:#0b1020; --panel:#121833; --panel-2:#0f1530; --text:#f2f5ff; --muted:#9aa4c7; --primary:#6aa5ff; --primary-2:#3a7bff; --success:#29cc7a; --warn:#ffb020; --danger:#ff5f5f; --border:#263055; --chip:#1a2247; }
 
@@ -160,7 +161,215 @@
       100% { transform: translate(0,0) scale(1); }
     }
 
-    /* Cute robot assistants dock (clickable) */
+    #login-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 12000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 20% 0%, rgba(106,165,255,0.4), transparent 55%), radial-gradient(circle at 80% 100%, rgba(255,110,199,0.35), transparent 55%), #050716;
+      overflow: hidden;
+    }
+    #login-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease;
+    }
+    .login-bug-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .bug-sprite {
+      position: absolute;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 20%, #ffd5e8, #ff6ec7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #1b1028;
+      font-size: 18px;
+      box-shadow: 0 0 14px rgba(255,110,199,0.7);
+    }
+    .bug-sprite::before {
+      content: "🐞";
+    }
+    .bug-1 { top: 10%; left: -40px; animation: bugPath1 18s linear infinite; }
+    .bug-2 { top: 70%; left: 110%; animation: bugPath2 22s linear infinite; }
+    .bug-3 { top: 50%; left: -60px; animation: bugPath3 26s linear infinite; }
+    .bug-4 { top: 20%; left: 120%; animation: bugPath4 20s linear infinite; }
+
+    @keyframes bugPath1 {
+      0% { transform: translate(0,0) rotate(0deg); }
+      25% { transform: translate(40vw, -10vh) rotate(40deg); }
+      50% { transform: translate(75vw, 10vh) rotate(-20deg); }
+      75% { transform: translate(40vw, 20vh) rotate(10deg); }
+      100% { transform: translate(0,0) rotate(0deg); }
+    }
+    @keyframes bugPath2 {
+      0% { transform: translate(0,0) rotate(0deg); }
+      25% { transform: translate(-30vw, -15vh) rotate(-30deg); }
+      50% { transform: translate(-65vw, 5vh) rotate(20deg); }
+      75% { transform: translate(-30vw, 15vh) rotate(-10deg); }
+      100% { transform: translate(0,0) rotate(0deg); }
+    }
+    @keyframes bugPath3 {
+      0% { transform: translate(0,0) rotate(0deg); }
+      20% { transform: translate(35vw, 18vh) rotate(25deg); }
+      45% { transform: translate(70vw, -12vh) rotate(-25deg); }
+      70% { transform: translate(30vw, -22vh) rotate(15deg); }
+      100% { transform: translate(0,0) rotate(0deg); }
+    }
+    @keyframes bugPath4 {
+      0% { transform: translate(0,0) rotate(0deg); }
+      30% { transform: translate(-40vw, 12vh) rotate(-15deg); }
+      60% { transform: translate(-70vw, -18vh) rotate(20deg); }
+      90% { transform: translate(-35vw, -6vh) rotate(-10deg); }
+      100% { transform: translate(0,0) rotate(0deg); }
+    }
+
+    .login-card {
+      position: relative;
+      z-index: 2;
+      width: 480px;
+      max-width: 96vw;
+      padding: 34px 34px 30px;
+      border-radius: 20px;
+      background: radial-gradient(circle at 0% 0%, rgba(106,165,255,0.4), transparent 55%), radial-gradient(circle at 100% 100%, rgba(255,110,199,0.4), transparent 55%), #080d1c;
+      border: 1px solid rgba(120,144,255,0.6);
+      box-shadow: 0 28px 70px rgba(0,0,0,0.8);
+      color: #f9fbff;
+      text-align: left;
+      animation: cardPop 0.9s ease-out;
+    }
+    @keyframes cardPop {
+      0% { transform: translateY(40px) scale(0.9); opacity: 0; }
+      60% { transform: translateY(-6px) scale(1.02); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    .login-title {
+      margin: 0 0 4px;
+      font-size: 26px;
+      font-weight: 700;
+    }
+    .login-subtitle {
+      margin: 0 0 18px;
+      font-size: 14px;
+      color: #b4c5ff;
+    }
+    .login-field {
+      margin-bottom: 14px;
+    }
+    .login-label {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 4px;
+      color: #c4d0ff;
+    }
+    .login-input {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid rgba(90,110,190,0.9);
+      background: rgba(6,10,28,0.9);
+      padding: 9px 11px;
+      color: #f9fbff;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+    .login-input:focus {
+      border-color: #6aa5ff;
+      box-shadow: 0 0 0 1px rgba(106,165,255,0.7);
+      background: rgba(7,12,34,0.95);
+    }
+    .login-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 8px;
+      gap: 8px;
+    }
+    .login-remember {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #a9b4e8;
+    }
+    .login-remember input {
+      accent-color: #6aa5ff;
+    }
+    .login-button {
+      padding: 9px 18px;
+      border-radius: 999px;
+      border: none;
+      background: linear-gradient(135deg,#6aa5ff,#ff6ec7);
+      color: #050616;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      box-shadow: 0 14px 40px rgba(0,0,0,0.6);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+      white-space: nowrap;
+    }
+    .login-button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 18px 50px rgba(0,0,0,0.75);
+      filter: brightness(1.03);
+    }
+    .login-button:active {
+      transform: translateY(0);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.7);
+      filter: brightness(0.98);
+    }
+    .login-meta {
+      margin-top: 10px;
+      font-size: 11px;
+      color: #8f9bd8;
+    }
+    .login-error {
+      margin-top: 6px;
+      font-size: 12px;
+      color: #ff8a8a;
+      min-height: 16px;
+    }
+    .login-success {
+      color: #4ade80;
+    }
+
+    .password-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .password-wrapper .login-input {
+      padding-right: 40px;
+    }
+    .password-toggle {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: #9fb4ff;
+      cursor: pointer;
+      font-size: 17px;
+      padding: 2px;
+    }
+    .password-toggle:focus-visible {
+      outline: 2px solid #6aa5ff;
+      outline-offset: 2px;
+    }
+
+
     .ai-assistants {
       position: static;
       display: flex;
@@ -288,6 +497,42 @@
   </style>
 </head>
 <body>
+  <div id="login-overlay">
+    <div class="login-bug-layer">
+      <div class="bug-sprite bug-1"></div>
+      <div class="bug-sprite bug-2"></div>
+      <div class="bug-sprite bug-3"></div>
+      <div class="bug-sprite bug-4"></div>
+    </div>
+    <div class="login-card">
+      <h2 class="login-title">Welcome back</h2>
+      <p class="login-subtitle">Sign in to enter Bug World and start hunting sneaky issues.</p>
+      <form id="loginForm" autocomplete="off">
+        <div class="login-field">
+          <label class="login-label" for="loginUser">Username</label>
+          <input id="loginUser" name="login_user" class="login-input" type="text" placeholder="Enter username" required autocapitalize="none" spellcheck="false" autocomplete="off" />
+        </div>
+        <div class="login-field">
+          <label class="login-label" for="loginPass">Password</label>
+          <div class="password-wrapper">
+            <input id="loginPass" name="login_pass" class="login-input" type="password" placeholder="Enter password" required autocapitalize="none" spellcheck="false" autocomplete="new-password" />
+            <button id="togglePassword" type="button" class="password-toggle" aria-label="Show password">👁</button>
+          </div>
+        </div>
+        <div class="login-actions">
+          <label class="login-remember">
+            <input id="loginRemember" type="checkbox" />
+            Remember me
+          </label>
+          <button id="loginBtn" type="submit" class="login-button">
+            <span>Login</span>
+          </button>
+        </div>
+        <div id="loginError" class="login-error"></div>
+        <div class="login-meta">This is a demo login. No real account is required.</div>
+      </form>
+    </div>
+  </div>
   <!-- Intro Animation Layer -->
   <div id="intro-layer">
     <div class="intro-robot" id="introRobot"></div>
@@ -476,6 +721,12 @@
     const analyzeBtn = document.getElementById("analyzeBtn");
     const filesList = document.getElementById("filesList");
     const maliciousLinkBtn = document.getElementById("maliciousLinkBtn");
+    const loginOverlay = document.getElementById("login-overlay");
+    const loginForm = document.getElementById("loginForm");
+    const loginUser = document.getElementById("loginUser");
+    const loginPass = document.getElementById("loginPass");
+    const loginBtn = document.getElementById("loginBtn");
+    const loginError = document.getElementById("loginError");
     const resultsTableWrapper = document.getElementById("resultsTableWrapper");
     const resultsBody = document.getElementById("resultsBody");
     const resultsEmpty = document.getElementById("resultsEmpty");
@@ -1602,8 +1853,83 @@
       setTimeout(finish, 12000);
     }
 
-    // Start intro
-    playIntro();
+    const togglePassword = document.getElementById("togglePassword");
+
+    if (loginUser) {
+      loginUser.value = "";
+    }
+    if (loginPass) {
+      loginPass.value = "";
+    }
+
+    if (togglePassword && loginPass) {
+      togglePassword.addEventListener("click", () => {
+        const showing = loginPass.type === "text";
+        loginPass.type = showing ? "password" : "text";
+        togglePassword.textContent = showing ? "👁" : "🙈";
+        togglePassword.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+      });
+    }
+
+    if (loginForm) {
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const username = (loginUser.value || "").trim();
+        const password = loginPass.value || "";
+        loginError.classList.remove("login-success");
+        if (!username || !password) {
+          loginError.textContent = "Please enter both username and password.";
+          return;
+        }
+        if (!/^[A-Za-z]+$/.test(username)) {
+          loginError.textContent = "Username must contain only alphabets (A-Z or a-z).";
+          return;
+        }
+        if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+          loginError.textContent = "Weak password: use alphabets, numbers and special characters.";
+          return;
+        }
+        loginBtn.disabled = true;
+        const originalText = loginBtn.textContent;
+        loginBtn.textContent = "Checking bugs...";
+        loginError.textContent = "";
+        const baseUrl = window.location.protocol === "file:" ? "http://localhost:5000" : "";
+        try {
+          const resp = await fetch(`${baseUrl}/api/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password }),
+          });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (e) {}
+          if (!resp.ok || !data || data.status !== "ok") {
+            loginError.textContent = (data && data.message) || "Login failed. Please try again.";
+            loginBtn.disabled = false;
+            loginBtn.textContent = originalText;
+            return;
+          }
+          loginError.textContent = data.mode === "created" ? "Account created securely. Entering Bug World..." : "Login successful. Entering Bug World...";
+          loginError.classList.add("login-success");
+          setTimeout(() => {
+            if (loginOverlay) {
+              loginOverlay.classList.add("hidden");
+              setTimeout(() => {
+                loginOverlay.remove();
+              }, 700);
+            }
+            playIntro();
+          }, 600);
+        } catch (err) {
+          loginError.textContent = "Network error. Please check the server.";
+          loginBtn.disabled = false;
+          loginBtn.textContent = originalText;
+        }
+      });
+    } else {
+      playIntro();
+    }
   </script>
 </body>
 </html>

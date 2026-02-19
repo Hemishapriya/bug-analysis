@@ -7,12 +7,70 @@ import socket
 import base64
 import requests
 import html
+import sqlite3
 from collections import deque
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
+from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
 CORS(app)
+
+# Database Configuration
+DB_NAME = "secure_uploads.db"
+
+def init_db():
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('''CREATE TABLE IF NOT EXISTS uploads
+                     (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                      filename TEXT,
+                      content BLOB,
+                      sha256 TEXT,
+                      risk_level TEXT,
+                      timestamp REAL,
+                      mime TEXT,
+                      is_permanent INTEGER DEFAULT 0,
+                      owner_hash TEXT)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS users
+                     (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                      username TEXT UNIQUE,
+                      password_hash TEXT NOT NULL,
+                      created_at REAL,
+                      last_login REAL)''')
+        cols = {r[1] for r in c.execute("PRAGMA table_info(uploads)").fetchall()}
+        if "mime" not in cols:
+            c.execute("ALTER TABLE uploads ADD COLUMN mime TEXT")
+        if "is_permanent" not in cols:
+            c.execute("ALTER TABLE uploads ADD COLUMN is_permanent INTEGER DEFAULT 0")
+        if "owner_hash" not in cols:
+            c.execute("ALTER TABLE uploads ADD COLUMN owner_hash TEXT")
+        conn.commit()
+        conn.close()
+        print(f"Database {DB_NAME} initialized successfully.")
+    except Exception as e:
+        print(f"Database initialization failed: {e}")
+
+# Initialize DB on import/start
+init_db()
+
+def store_upload_securely(filename, content, sha256, risk_level, mime="application/octet-stream", permanent=False, owner_key=""):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        owner_hash = hashlib.sha256((owner_key or "anonymous").encode()).hexdigest()
+        c.execute("INSERT INTO uploads (filename, content, sha256, risk_level, timestamp, mime, is_permanent, owner_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  (filename, content, sha256, risk_level, time.time(), mime, 1 if permanent else 0, owner_hash))
+        if not permanent:
+            cutoff = time.time() - 1800
+            c.execute("DELETE FROM uploads WHERE timestamp < ?", (cutoff,))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"Failed to store file in DB: {e}")
+        return False
 
 @app.after_request
 def add_security_headers(response):
@@ -22,10 +80,10 @@ def add_security_headers(response):
     # ideally we would move all inline JS to files and use nonces.
     csp = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+        "script-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com blob:; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data:; "
+        "img-src 'self' data: blob:; "
         "object-src 'none'; "
         "base-uri 'self'; "
         "frame-ancestors 'none';"
@@ -207,6 +265,25 @@ SECURITY_CFG = {
     "rate_window_sec": 60,
     "rate_max": 90,
 }
+
+def _validate_username(username: str):
+    if not isinstance(username, str):
+        return "", "Username must contain only alphabets (A-Z or a-z)."
+    username = username.strip()
+    if len(username) < 3 or len(username) > 50:
+        return "", "Username must be between 3 and 50 characters."
+    if not re.fullmatch(r"[A-Za-z]+", username):
+        return "", "Username must contain only alphabets (A-Z or a-z)."
+    return username, ""
+
+def _validate_password(password: str):
+    if not isinstance(password, str):
+        return "", "Password must be 8-256 characters."
+    if len(password) < 8 or len(password) > 256:
+        return "", "Password must be 8-256 characters."
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password) or not re.search(r"[^A-Za-z0-9]", password):
+        return "", "Weak password: use alphabets, numbers and special characters."
+    return password, ""
 QUARANTINE_DIR = os.path.join(os.path.dirname(__file__), "quarantine")
 RATE_STORE = {}
 
@@ -223,12 +300,12 @@ def check_url():
     risk_score = 0
     is_safe = True
     
-    # 0. Basic Heuristics (Integrated from previous version)
-    suspicious_tlds = ['.xyz', '.top', '.club', '.info', '.cn', '.ru', '.tk', '.gq', '.ml', '.work', '.click']
+    # 0. Deep URL Inspection Algorithm (Heuristics)
+    suspicious_tlds = ['.xyz', '.top', '.club', '.info', '.cn', '.ru', '.tk', '.gq', '.ml', '.work', '.click', '.loan', '.men', '.surf']
     ip_regex = r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}'
-    phishing_keywords = ['login', 'verify', 'update', 'secure', 'account', 'banking', 'paypal', 'apple-id', 'microsoft-verify']
+    phishing_keywords = ['login', 'verify', 'update', 'secure', 'account', 'banking', 'paypal', 'apple-id', 'microsoft-verify', 'signin', 'confirm', 'wallet', 'crypto', 'support', 'service']
     
-    from urllib.parse import urlparse
+    from urllib.parse import urlparse, parse_qs
     try:
         target_url = url_to_check
         if not target_url.startswith(('http://', 'https://')):
@@ -236,39 +313,86 @@ def check_url():
             
         parsed = urlparse(target_url)
         domain = parsed.netloc.split(':')[0] # remove port
+        path_query = parsed.path + parsed.query
         
+        # 0.1 IP Check
         if re.match(ip_regex, domain):
-            issues.append({"label": "IP address used as domain", "sev": "high"})
+            issues.append({"label": "IP address used as domain (Suspicious)", "sev": "high"})
             risk_score += 40
-            
+
+        # 0.2 TLD Check
         if any(domain.endswith(tld) for tld in suspicious_tlds):
-            issues.append({"label": "Suspicious TLD detected", "sev": "medium"})
-            risk_score += 20
+            issues.append({"label": f"Suspicious TLD detected ({domain.split('.')[-1]})", "sev": "medium"})
+            risk_score += 25
             
+        # 0.3 Length Check
         if len(domain) > 60:
              issues.append({"label": "Unusually long domain name", "sev": "medium"})
              risk_score += 15
-             
+
+        # 0.4 Credentials in URL
         if '@' in target_url:
              issues.append({"label": "Authentication credentials in URL", "sev": "high"})
              risk_score += 30
-             
+
+        # 0.5 Keyword Check (Phishing Indicators)
         lower_url = target_url.lower()
+        found_keywords = []
         for keyword in phishing_keywords:
-            if keyword in lower_url and keyword + '.com' not in domain: 
-                 issues.append({"label": f"Suspicious keyword '{keyword}' detected", "sev": "medium"})
-                 risk_score += 15
+            # Check if keyword is in URL but NOT in the main domain part (e.g. paypal.com is fine, paypal-verify.com is suspicious)
+            if keyword in lower_url:
+                # If the domain is exactly the keyword + .com/.org/etc, it's likely legit (e.g. paypal.com)
+                # But if it's in a subdomain or path, flag it.
+                is_legit_domain = False
+                parts = domain.split('.')
+                if len(parts) >= 2 and parts[-2] == keyword:
+                     is_legit_domain = True
+                
+                if not is_legit_domain:
+                    found_keywords.append(keyword)
+
+        if found_keywords:
+            issues.append({"label": f"Phishing keywords found: {', '.join(found_keywords)}", "sev": "high"})
+            risk_score += 20 * len(found_keywords)
+
+        # 0.6 Subdomain Depth
+        subdomains = domain.split('.')
+        # Remove TLD and SLD (e.g. .co.uk is 2, .com is 1) - simplifying to just count dots
+        if len(subdomains) > 3:
+            issues.append({"label": "Excessive subdomains (Cybersquatting risk)", "sev": "medium"})
+            risk_score += 15
+
+        # 0.7 Punycode / Homograph
+        if 'xn--' in domain:
+            issues.append({"label": "Punycode domain detected (Potential Homograph Attack)", "sev": "high"})
+            risk_score += 35
+
+        # 0.8 Open Redirect
+        if 'http' in parsed.query or '//' in parsed.query:
+             issues.append({"label": "Potential Open Redirect parameter", "sev": "medium"})
+             risk_score += 20
+
+        # 0.9 Non-Standard Port
+        if ':' in parsed.netloc:
+            port = parsed.netloc.split(':')[1]
+            if port not in ('80', '443'):
+                issues.append({"label": f"Non-standard port {port} used", "sev": "medium"})
+                risk_score += 20
                  
     except Exception as e:
         issues.append({"label": f"Heuristic check failed: {str(e)}", "sev": "low"})
 
-    # 1. HTTP vs HTTPS check
+    # 1. HTTP vs HTTPS check (Refined)
     if url_to_check.startswith("http://"):
         issues.append({"label": "Protocol is HTTP (Unencrypted)", "sev": "high"})
-        risk_score += 50
-        is_safe = False
+        risk_score += 40 # Reduced slightly to allow other factors to weigh in
     elif url_to_check.startswith("https://"):
+        # HTTPS is good, but doesn't mean safe.
+        # We don't reduce risk score, just log it.
         issues.append({"label": "Protocol is HTTPS (Encrypted)", "sev": "low"})
+        # Check for SSL strip / mixed content could go here if we fetched content
+    
+    # 2. IP Resolution
     
     # 2. IP Resolution
     ip_address = "Unknown"
@@ -354,6 +478,17 @@ def _safe_name(name: str) -> str:
     base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
     return base[:140] or "file"
 
+def _detect_mime(content: bytes, filename: str) -> str:
+    if len(content) >= 8 and content[:8] == b'\x89PNG\r\n\x1a\n':
+        return "image/png"
+    name = (filename or "").lower()
+    if name.endswith(".jpg") or name.endswith(".jpeg"):
+        return "image/jpeg"
+    if name.endswith(".gif"):
+        return "image/gif"
+    if name.endswith(".pdf"):
+        return "application/pdf"
+    return "application/octet-stream"
 def quarantine_file(filename: str, content: bytes, meta: dict) -> str:
     try:
         if not os.path.isdir(QUARANTINE_DIR):
@@ -566,6 +701,55 @@ def index():
     return send_file('hemibug.html')
 
 
+@app.route('/api/login', methods=['POST'])
+def api_login():
+    ip = _client_ip()
+    if _rate_limited(f"login:{ip}"):
+        return jsonify({"status": "error", "message": "Too many login attempts. Please wait."}), 429
+    try:
+        data = request.get_json(silent=True) or {}
+    except Exception:
+        data = {}
+    raw_username = str(data.get("username", ""))
+    raw_password = str(data.get("password", ""))
+    username, uerr = _validate_username(raw_username)
+    password, perr = _validate_password(raw_password)
+    if uerr:
+        return jsonify({"status": "error", "message": uerr}), 400
+    if perr:
+        return jsonify({"status": "error", "message": perr}), 400
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute("SELECT id, password_hash FROM users WHERE username = ?", (username,))
+        row = c.fetchone()
+        if row is None:
+            now = time.time()
+            pwd_hash = generate_password_hash(password)
+            c.execute(
+                "INSERT INTO users (username, password_hash, created_at, last_login) VALUES (?, ?, ?, ?)",
+                (username, pwd_hash, now, now),
+            )
+            conn.commit()
+            conn.close()
+            return jsonify({"status": "ok", "mode": "created"})
+        user_id, pwd_hash = row
+        now = time.time()
+        if not check_password_hash(pwd_hash, password):
+            conn.close()
+            return jsonify({"status": "error", "message": "Invalid username or password."}), 400
+        c.execute("UPDATE users SET last_login = ? WHERE id = ?", (now, user_id))
+        conn.commit()
+        conn.close()
+        return jsonify({"status": "ok", "mode": "login"})
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return jsonify({"status": "error", "message": "Authentication service unavailable."}), 500
+
+
 @app.route('/scan', methods=['POST'])
 def scan_file():
     ip = _client_ip()
@@ -592,6 +776,7 @@ def scan_file():
         content = file.read()
         size = len(content)
         sha256 = hashlib.sha256(content).hexdigest()
+        mime = _detect_mime(content, file.filename or "")
 
         # Call the refactored detection function
         issues, bug_reasons, bug_details, is_text, text_content, ext = detect_issues(content, file.filename, source_text)
@@ -634,7 +819,6 @@ def scan_file():
             risk_score = max(risk_score, 90)
             risk_level = "high"
 
-        # Refined Bug Logic: Only mark as bug if High Risk (Malicious, Very Long+Improper, etc.) or Blocked
         is_bug = (risk_level == "high" or block_recommended)
         bug_summary = ""
         if is_bug:
@@ -644,10 +828,24 @@ def scan_file():
                     uniq.append(r)
             bug_summary = "Bug file detected due to: " + ", ".join(uniq)
         else:
-            # If not a bug, do not return bug details to avoid confusion in report
-            # UNLESS it is an explicit assistant request (snippet analysis)
             if source_text != 'assistant':
                 bug_details = []
+
+        if is_bug and not bug_details:
+            primary_reason = bug_reasons[0] if bug_reasons else "High risk classification"
+            fix_desc = "This file is classified as high risk and treated as a bug. Avoid opening or executing it directly. Handle it only in a controlled environment or remove it if it is not expected."
+            bug_details.append({
+                "reason": primary_reason,
+                "line": None,
+                "snippet": "",
+                "fix_desc": fix_desc,
+                "fixed_code": ""
+            })
+
+        owner_key = request.headers.get("X-Access-Key", "") or (request.form.get("access_key", "") or "")
+        permanent_flag = (request.form.get("permanent", "false").lower() == "true")
+        permanent = permanent_flag or mime == "image/png"
+        store_upload_securely(fname_base, content, sha256, risk_level, mime=mime, permanent=permanent, owner_key=owner_key)
 
         if block_recommended or risk_level == "high":
             meta = {
@@ -686,6 +884,51 @@ def scan_file():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+
+@app.route('/files', methods=['GET'])
+def list_files():
+    key = request.headers.get("X-Access-Key", "")
+    if not key:
+        return jsonify({"error": "Access key required"}), 403
+    ip = _client_ip()
+    if _rate_limited(f"files:{ip}"):
+        return jsonify({"error": "Rate limit exceeded"}), 429
+    owner_hash = hashlib.sha256(key.encode()).hexdigest()
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        rows = c.execute("SELECT filename, sha256, risk_level, timestamp, mime, is_permanent FROM uploads WHERE owner_hash = ?", (owner_hash,)).fetchall()
+        conn.close()
+        data = [{"filename": r[0], "sha256": r[1], "risk_level": r[2], "timestamp": r[3], "mime": r[4], "is_permanent": bool(r[5])} for r in rows]
+        return jsonify({"files": data})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/files/<sha>/download', methods=['GET'])
+def download_file(sha):
+    key = request.headers.get("X-Access-Key", "")
+    if not key:
+        return jsonify({"error": "Access key required"}), 403
+    ip = _client_ip()
+    if _rate_limited(f"download:{ip}"):
+        return jsonify({"error": "Rate limit exceeded"}), 429
+    owner_hash = hashlib.sha256(key.encode()).hexdigest()
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        row = c.execute("SELECT filename, content, risk_level, mime FROM uploads WHERE sha256 = ? AND owner_hash = ?", (sha, owner_hash)).fetchone()
+        conn.close()
+        if not row:
+            return jsonify({"error": "Not found"}), 404
+        fname, blob, risk, mime = row
+        if risk == "high":
+            return jsonify({"error": "Blocked due to high risk"}), 403
+        from io import BytesIO
+        bio = BytesIO(blob)
+        bio.seek(0)
+        return send_file(bio, as_attachment=True, download_name=fname, mimetype=mime)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 def _ext(name: str) -> str:
     idx = name.rfind(".")

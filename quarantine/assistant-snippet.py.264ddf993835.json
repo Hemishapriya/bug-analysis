@@ -1,0 +1,1 @@
+{"filename": "assistant-snippet.py", "sha256": "264ddf993835b18932a476addf492898918de8cdb2f0b7e79980f83c796bfca4", "risk": "high", "risk_score": 85, "reasons": ["Hardcoded credential keyword"], "source": "assistant", "size": 3149, "time": 1770733235}
