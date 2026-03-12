@@ -1,0 +1,19 @@
+# Databases
+secure_uploads.db
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.env
+
+# Quarantine
+quarantine/
+
+# Reports
+scan-report.csv
