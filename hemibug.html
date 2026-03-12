@@ -52,6 +52,20 @@
     .results-table { width:100%; border-collapse:collapse; min-width:720px }
     .results-table th, .results-table td { border-bottom:1px solid var(--border); padding:10px 12px; text-align:left; vertical-align:top }
     .results-table thead th { position:sticky; top:0; background:#162050; z-index:1 }
+    .stego-text {
+      margin-top: 6px;
+      padding: 6px 10px;
+      background: rgba(106, 165, 255, 0.1);
+      border-left: 3px solid var(--primary);
+      border-radius: 4px;
+      font-size: 13px;
+      color: #cbd5e1;
+      line-height: 1.4;
+      max-width: 320px;
+      word-break: break-all;
+    }
+    .stego-text strong { color: var(--primary); margin-right: 4px; }
+    .hidden-msg { font-family: monospace; color: var(--text); background: rgba(0,0,0,0.2); padding: 2px 4px; border-radius: 2px; }
 
     .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600 }
     .badge.low { background:rgba(41,204,122,.18); color:var(--success); border:1px solid rgba(41,204,122,.5) }
@@ -846,6 +860,7 @@
             fileReport.source = data.source || sourceText || "unspecified";
             fileReport.isBug = Boolean(data.is_bug);
             fileReport.bugSummary = data.bug_summary || "";
+            fileReport.imageAnalysis = data.image_analysis || null;
 
         } catch (err) {
             console.error(err);
@@ -872,6 +887,12 @@
         const issueBadges = row.issues.length
           ? row.issues.map(i => `<span class="issue"><span class="sev">${escapeHtml(i.sev.toUpperCase())}</span> ${escapeHtml(i.label)}</span>`).join("")
           : '<span class="muted">No issues found</span>';
+        const imageInfo = row.imageAnalysis && row.imageAnalysis.is_image
+          ? `<div class="muted tiny">Image: ${escapeHtml(row.imageAnalysis.classification || "")}${row.imageAnalysis.reasons && row.imageAnalysis.reasons.length ? " • " + escapeHtml(row.imageAnalysis.reasons.join("; ")) : ""}</div>`
+          : "";
+        const hiddenContent = row.imageAnalysis && row.imageAnalysis.hidden_text
+          ? `<div class="stego-text"><strong>Hidden Content:</strong> <span class="hidden-msg">${escapeHtml(row.imageAnalysis.hidden_text)}</span></div>`
+          : "";
         const riskText = row.blockRecommended
           ? `BLOCK • ${escapeHtml(row.riskLevel.toUpperCase())} • ${row.riskScore}`
           : `${escapeHtml(row.riskLevel.toUpperCase())} • ${row.riskScore}`;
@@ -882,7 +903,7 @@
             <td>${escapeHtml(row.extType)} ${row.ext ? `(.${escapeHtml(row.ext)})` : ""}</td>
             <td>${escapeHtml(row.source || "unspecified")}</td>
             <td class="tiny">${escapeHtml(row.sha256 || "")}</td>
-            <td>${issueBadges}</td>
+            <td>${issueBadges}${imageInfo}${hiddenContent}</td>
             <td><span class="badge ${escapeHtml(row.riskLevel)}">${riskText}</span></td>
             <td><span class="badge ${row.isBug ? 'high' : 'low'}" title="${escapeHtml(row.bugSummary||'')}">${row.isBug ? 'BUG' : 'OK'}</span></td>
           </tr>

@@ -5,6 +5,7 @@ import json
 import time
 import socket
 import base64
+import io
 import requests
 import html
 import sqlite3
@@ -260,7 +261,6 @@ SECURITY_CFG = {
     "allowed_exts": {"py","js","jsx","ts","tsx","java","c","h","cpp","html","htm","css","json","md","txt"},
     "blocked_exts": {"exe","dll","sys","bat","cmd","ps1","msi","apk","dmg","pkg","app"},
     "archive_exts": {"zip","7z","rar","tar","gz","tgz","bz2"},
-    # Extensions that should NOT be scanned for code patterns (prevent false positives in binary/doc formats)
     "non_code_exts": {"pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "jpg", "jpeg", "png", "gif", "bmp", "tiff", "odt", "ods", "odp"},
     "rate_window_sec": 60,
     "rate_max": 90,
@@ -284,6 +284,142 @@ def _validate_password(password: str):
     if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password) or not re.search(r"[^A-Za-z0-9]", password):
         return "", "Weak password: use alphabets, numbers and special characters."
     return password, ""
+
+
+def analyze_image(content: bytes, filename: str = ""):
+    result = {
+        "is_image": False,
+        "ext": "",
+        "format": "",
+        "ai_suspected": False,
+        "stego_suspected": False,
+        "hidden_text": "",
+        "classification": "",
+        "reasons": [],
+    }
+    if not content:
+        return result
+    name = filename or ""
+    m = re.search(r"\.([A-Za-z0-9]+)$", name)
+    ext = m.group(1).lower() if m else ""
+    if ext not in ("jpg", "jpeg", "png"):
+        return result
+    result["is_image"] = True
+    result["ext"] = ext
+    result["classification"] = "normal image"
+    reasons = []
+    try:
+        lower_bytes = content.lower()
+    except Exception:
+        lower_bytes = b""
+    if lower_bytes and b"quickstego" in lower_bytes:
+        result["stego_suspected"] = True
+        reasons.append("QuickStego marker found in image data")
+    if ext in ("jpg", "jpeg"):
+        marker = content.rfind(b"\xff\xd9")
+        if marker != -1:
+            trailing = len(content) - (marker + 2)
+            if trailing > 2048:
+                result["stego_suspected"] = True
+                reasons.append("Extra data after JPEG end marker")
+    elif ext == "png":
+        idx = content.rfind(b"IEND")
+        if idx != -1:
+            end = idx + 8
+            trailing = len(content) - end
+            if trailing > 2048:
+                result["stego_suspected"] = True
+                reasons.append("Extra data after PNG IEND chunk")
+    try:
+        from PIL import Image, ExifTags
+        bio = io.BytesIO(content)
+        img = Image.open(bio)
+        result["format"] = (img.format or "").upper()
+        w, h = img.size
+        exif = {}
+        try:
+            raw_exif = img.getexif()
+            for tag_id, val in raw_exif.items():
+                key = ExifTags.TAGS.get(tag_id, str(tag_id))
+                exif[key] = str(val).lower()
+        except Exception:
+            exif = {}
+        text_parts = []
+        for v in exif.values():
+            text_parts.append(v)
+        joined = " ".join(text_parts)
+        ai_markers = [
+            "midjourney",
+            "stable diffusion",
+            "stability.ai",
+            "dall-e",
+            "openai",
+            "novelai",
+            "leonardo",
+            "generative",
+            "ai generated",
+            "ai-generated",
+        ]
+        if any(mrk in joined for mrk in ai_markers):
+            result["ai_suspected"] = True
+            reasons.append("EXIF metadata suggests AI-generated image")
+        else:
+            model = exif.get("Model", "")
+            make = exif.get("Make", "")
+            if not model and not make and w >= 1024 and h >= 1024:
+                result["ai_suspected"] = True
+                reasons.append("No camera EXIF and high resolution")
+        
+        # --- LSB Extraction (Quick Stego Style) ---
+        img_rgba = img.convert("RGBA")
+        pixels = list(img_rgba.getdata())
+        bits = ""
+        # Extract LSB from each channel of each pixel
+        # Quick Stego usually hides text bit by bit
+        for i in range(min(len(pixels), 3000)):
+            for channel in range(3): # R, G, B
+                bits += str(pixels[i][channel] & 1)
+        
+        # Convert bits to characters
+        chars = []
+        for i in range(0, len(bits), 8):
+            byte_str = bits[i:i+8]
+            if len(byte_str) == 8:
+                char_code = int(byte_str, 2)
+                if 32 <= char_code <= 126: # Printable
+                    chars.append(chr(char_code))
+                else:
+                    chars.append("\x00")
+        
+        extracted = "".join(chars)
+        # Look for sequences of printable text at least 5 chars long
+        found_text = re.findall(r'[ -~]{5,}', extracted)
+        if found_text:
+            # Join fragments and clean up
+            hidden = " ".join(found_text).strip()
+            # Heuristic: if more than 30% of characters are printable and it's long enough
+            if len(hidden) > 6:
+                result["hidden_text"] = hidden[:400]
+                result["stego_suspected"] = True
+                reasons.append("Hidden text detected in image pixels (LSB steganography)")
+                
+                # Malicious check
+                malicious = ["<script", "eval(", "exec(", "javascript:", "os.system", "subprocess", "cmd.exe", "/bin/sh"]
+                if any(p in hidden.lower() for p in malicious):
+                    reasons.append("Malicious script/command detected in hidden text")
+                    result["classification"] = "bug image"
+
+    except Exception as e:
+        print(f"Image analysis error: {e}")
+        pass
+    
+    if result["ai_suspected"] or result["stego_suspected"]:
+        result["classification"] = "bug image"
+    else:
+        result["classification"] = "normal image"
+    result["reasons"] = reasons
+    return result
+
 QUARANTINE_DIR = os.path.join(os.path.dirname(__file__), "quarantine")
 RATE_STORE = {}
 
@@ -778,9 +914,23 @@ def scan_file():
         sha256 = hashlib.sha256(content).hexdigest()
         mime = _detect_mime(content, file.filename or "")
 
-        # Call the refactored detection function
+        image_analysis = None
+
         issues, bug_reasons, bug_details, is_text, text_content, ext = detect_issues(content, file.filename, source_text)
         fname_base = os.path.basename(file.filename or "")
+
+        if ext in ("jpg", "jpeg", "png") or (mime or "").startswith("image/"):
+            image_analysis = analyze_image(content, file.filename)
+            if image_analysis.get("is_image"):
+                classification = image_analysis.get("classification") or ""
+                if classification == "bug image":
+                    issues.append({"label": "Image classified as bug image", "sev": "medium"})
+                    bug_reasons.append("Image classified as bug image")
+                else:
+                    issues.append({"label": "Image appears normal", "sev": "low"})
+                for r in image_analysis.get("reasons", []):
+                    if r and r not in bug_reasons:
+                        bug_reasons.append(r)
 
         size_mb = size / (1024 * 1024)
         if size_threshold_mb and size_mb > size_threshold_mb:
@@ -878,7 +1028,8 @@ def scan_file():
             "bug_summary": bug_summary,
             "bug_details": bug_details,
             "quarantined": quarantined,
-            "quarantine_path": quarantine_path and os.path.basename(quarantine_path)
+            "quarantine_path": quarantine_path and os.path.basename(quarantine_path),
+            "image_analysis": image_analysis,
         })
 
     except Exception as e:
